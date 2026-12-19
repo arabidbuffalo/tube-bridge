@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import config, db, library, sync, updater
+from . import config, db, library, sponsorblock, sync, updater
 from . import floatplane as fp
 from . import youtube as yt
 
@@ -63,7 +63,8 @@ def state():
         "youtube_cookies": config.youtube_cookie_mode(),
         "settings": {"max_height": config.MAX_HEIGHT, "backfill": config.BACKFILL,
                      "interval": config.SYNC_INTERVAL_MINUTES, "ytdlp": yt.yt_dlp.version.__version__,
-                     "ytdlp_update": config.YTDLP_UPDATE_TIME},
+                     "ytdlp_update": config.YTDLP_UPDATE_TIME,
+                     "sponsorblock": config.SPONSORBLOCK_CATEGORIES},
         "sync": {"running": sync.status["running"], "last_run": sync.status["last_run"],
                  "log": list(sync.status["log"])[-60:]},
         "jellyfin": bool(config.JELLYFIN_URL and config.JELLYFIN_API_KEY),
@@ -132,7 +133,7 @@ def _cached(key, fn, refresh=False):
 _URI_ATTR = re.compile(r'URI="([^"]+)"')
 
 
-def _playlist(url, headers=None, cookies=None) -> str:
+def _playlist(url, headers=None, cookies=None, skip=None, label="") -> str:
     """Fetch an HLS playlist and make every URI absolute, so it works whether Infuse
     plays our URL directly or Jellyfin proxies it."""
     h = {"User-Agent": config.USER_AGENT}
@@ -148,7 +149,12 @@ def _playlist(url, headers=None, cookies=None) -> str:
             out.append(_URI_ATTR.sub(lambda m: f'URI="{urljoin(base, m.group(1))}"', s))
         else:
             out.append(line)
-    return "\n".join(out) + "\n"
+    text = "\n".join(out) + "\n"
+    if skip:
+        text, removed = sponsorblock.cut_playlist(text, skip)
+        if removed:
+            log.info("SponsorBlock: cut %.0fs from %s", removed, label)
+    return text
 
 
 def _mux(r):
@@ -174,7 +180,7 @@ def _serve(key, resolver, request: Request):
             raise HTTPException(502, f"Could not resolve stream: {e}")
         if r["kind"] == "hls":
             try:
-                text = _playlist(r["url"], r.get("headers"), r.get("cookies"))
+                text = _playlist(r["url"], r.get("headers"), r.get("cookies"), r.get("skip"), label=str(key[1]))
             except httpx.HTTPError as e:
                 if attempt == 0:
                     continue  # link probably expired, resolve again
@@ -195,7 +201,14 @@ def play_youtube(vid: str, request: Request):
     if not re.fullmatch(r"[\w-]{11}", vid):
         raise HTTPException(400, "bad id")
     max_h = config.MAX_HEIGHT
-    return _serve(("yt", vid), lambda: yt.resolve_stream(vid, max_h), request)
+
+    def resolve():
+        r = yt.resolve_stream(vid, max_h)
+        if r["kind"] == "hls":
+            r["skip"] = sponsorblock.skip_ranges(vid)
+        return r
+
+    return _serve(("yt", vid), resolve, request)
 
 
 @app.api_route("/play/fp/{vid}", methods=["GET", "HEAD"])

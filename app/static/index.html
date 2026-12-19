@@ -123,6 +123,7 @@ async function load() {
     `<span class="pill">Every ${st.interval} min</span>` +
     `<span class="pill">YouTube cookies: ${s.youtube_cookies || "off"}</span>` +
     `<span class="pill">Jellyfin refresh: ${s.jellyfin ? "on" : "off"}</span>` +
+    `<span class="pill">SponsorBlock: ${st.sponsorblock.length ? esc(st.sponsorblock.join(", ")) : "off"}</span>` +
     `<span class="pill">yt-dlp ${esc(st.ytdlp)}${st.ytdlp_update ? " · updates daily at " + esc(st.ytdlp_update) : ""}</span>`;
 
   $("syncBtn").disabled = s.sync.running;

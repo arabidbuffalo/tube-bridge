@@ -37,6 +37,11 @@ YOUTUBE_COOKIES_FILE = _env("YOUTUBE_COOKIES_FILE")
 
 USER_AGENT = "tube-bridge/1.0"
 
+# SponsorBlock: categories to cut from YouTube videos. Empty = disabled.
+# Options: sponsor, selfpromo, interaction, intro, outro, preview, hook, filler, music_offtopic
+SPONSORBLOCK_CATEGORIES = [c.strip() for c in _env("SPONSORBLOCK_CATEGORIES", "sponsor,selfpromo,interaction").split(",") if c.strip()]
+SPONSORBLOCK_API = _env("SPONSORBLOCK_API", "https://sponsor.ajay.app").rstrip("/")
+
 # Daily yt-dlp update time (24h, container local time). Empty = disabled.
 YTDLP_UPDATE_TIME = _env("YTDLP_UPDATE_TIME", "00:00")
 if YTDLP_UPDATE_TIME and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", YTDLP_UPDATE_TIME):
