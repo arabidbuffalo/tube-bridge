@@ -328,6 +328,10 @@ def _serve(key, resolver, request: Request):
 
 @app.api_route("/play/yt/{vid}", methods=["GET", "HEAD"])
 def play_youtube(vid: str, request: Request):
+    if not vid.endswith(".m3u8"):
+        # old-style link (e.g. Jellyfin hasn't rescanned yet): players such as Infuse only
+        # treat the stream as HLS when the address ends in .m3u8
+        return RedirectResponse(library.stream_link(config.PUBLIC_URL, "yt", vid), status_code=302)
     vid = vid.removesuffix(".m3u8")  # .strm links end in .m3u8 so players know it's HLS
     if not re.fullmatch(r"[\w-]{11}", vid):
         raise HTTPException(400, "bad id")
@@ -349,6 +353,10 @@ def play_youtube(vid: str, request: Request):
 
 @app.api_route("/play/fp/{vid}", methods=["GET", "HEAD"])
 def play_floatplane(vid: str, request: Request):
+    if not vid.endswith(".m3u8"):
+        # old-style link (e.g. Jellyfin hasn't rescanned yet): players such as Infuse only
+        # treat the stream as HLS when the address ends in .m3u8
+        return RedirectResponse(library.stream_link(config.PUBLIC_URL, "fp", vid), status_code=302)
     vid = vid.removesuffix(".m3u8")
     if not re.fullmatch(r"[\w-]{4,64}", vid):
         raise HTTPException(400, "bad id")
