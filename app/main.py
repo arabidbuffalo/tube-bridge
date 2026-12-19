@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
@@ -48,6 +49,10 @@ async def lifespan(app):
 app = FastAPI(title="tube-bridge", lifespan=lifespan)
 STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
+# Browser players (Jellyfin's web client uses hls.js) fetch our playlists and chunks
+# from the Jellyfin page's origin, which browsers only allow with CORS headers.
+app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "HEAD", "OPTIONS"],
+                   allow_headers=["*"], expose_headers=["Content-Length", "Content-Range", "Accept-Ranges"])
 
 
 # ---------------------------------------------------------------- web UI / API
