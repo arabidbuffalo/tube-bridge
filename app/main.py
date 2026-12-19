@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import config, db, library, proxy, sponsorblock, sync, updater
+from . import config, dash, db, library, proxy, sponsorblock, sync, updater
 from . import floatplane as fp
 from . import youtube as yt
 
@@ -28,7 +28,7 @@ class _QuietRelay(logging.Filter):
     """Hide access-log lines for relayed chunks and the UI's status polling."""
     def filter(self, record):
         msg = record.getMessage()
-        return not any(x in msg for x in ('"GET /seg?', '"HEAD /seg?', '"GET /hls?', '"GET /api/state', '"GET /health'))
+        return not any(x in msg for x in ('"GET /seg?', '"HEAD /seg?', '"GET /hls?', '"GET /dash?', '"GET /api/state', '"GET /health'))
 
 
 logging.getLogger("uvicorn.access").addFilter(_QuietRelay())
@@ -144,11 +144,34 @@ def _cached(key, fn, refresh=False):
 _URI_ATTR = re.compile(r'URI="([^"]+)"')
 
 
-def _rewrite(text: str, base: str, headers: dict) -> str:
+_RES = re.compile(r"RESOLUTION=\d+x(\d+)")
+
+
+def _limit_variants(text: str, max_h: int) -> str:
+    """Drop master-playlist variants taller than max_h (keeping at least the smallest)."""
+    if "#EXT-X-STREAM-INF" not in text or not max_h:
+        return text
+    lines, out, variants = text.splitlines(), [], []
+    i = 0
+    while i < len(lines):
+        if lines[i].startswith("#EXT-X-STREAM-INF") and i + 1 < len(lines):
+            m = _RES.search(lines[i])
+            variants.append((int(m.group(1)) if m else 0, lines[i], lines[i + 1]))
+            i += 2
+            continue
+        out.append(lines[i])
+        i += 1
+    keep = [v for v in variants if v[0] <= max_h] or [min(variants)]
+    for _, a, b in keep:
+        out += [a, b]
+    return "\n".join(out) + "\n"
+
+
+def _rewrite(text: str, base: str, headers: dict, skip=None) -> str:
     """Make every URI absolute and, when PROXY_SEGMENTS is on, route it back through us."""
     def fix(uri):
         absolute = urljoin(base, uri)
-        return proxy.link(absolute, headers) if config.PROXY_SEGMENTS else absolute
+        return proxy.link(absolute, headers, skip=skip) if config.PROXY_SEGMENTS else absolute
 
     out = []
     for line in text.splitlines():
@@ -162,12 +185,7 @@ def _rewrite(text: str, base: str, headers: dict) -> str:
     return "\n".join(out) + "\n"
 
 
-def _playlist(url, headers=None, cookies=None, skip=None, label="") -> str:
-    """Fetch an HLS playlist, rewrite its URIs, and cut SponsorBlock segments."""
-    h = proxy.clean_headers(headers)
-    r = httpx.get(url, headers=h, cookies=cookies, timeout=20, follow_redirects=True)
-    r.raise_for_status()
-    text = _rewrite(r.text, str(r.url), h)
+def _cut(text: str, skip, label: str) -> str:
     if skip:
         text, removed = sponsorblock.cut_playlist(text, skip)
         if removed:
@@ -175,12 +193,26 @@ def _playlist(url, headers=None, cookies=None, skip=None, label="") -> str:
     return text
 
 
+def _playlist(url, headers=None, cookies=None, skip=None, label="", max_h=None) -> str:
+    """Fetch an HLS playlist, rewrite its URIs, and cut SponsorBlock segments."""
+    h = proxy.clean_headers(headers)
+    r = httpx.get(url, headers=h, cookies=cookies, timeout=20, follow_redirects=True)
+    r.raise_for_status()
+    text = _limit_variants(r.text, max_h) if max_h else r.text
+    return _cut(_rewrite(text, str(r.url), h, skip), skip, label)
+
+
 def _mux(r):
     ua = (r.get("headers") or {}).get("User-Agent", config.USER_AGENT)
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error",
-           "-user_agent", ua, "-i", r["video"], "-user_agent", ua, "-i", r["audio"],
+    net = ["-user_agent", ua, "-reconnect", "1", "-reconnect_streamed", "1", "-reconnect_delay_max", "5"]
+    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", *net, "-i", r["video"], *net, "-i", r["audio"],
            "-map", "0:v:0", "-map", "1:a:0", "-c", "copy", "-f", "mpegts", "pipe:1"]
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+
+    def errors():
+        for line in p.stderr:
+            log.warning("ffmpeg: %s", line.decode(errors="replace").strip()[:300])
+    threading.Thread(target=errors, daemon=True).start()
     try:
         while chunk := p.stdout.read(256 * 1024):
             yield chunk
@@ -198,19 +230,27 @@ def _serve(key, resolver, request: Request):
             raise HTTPException(502, f"Could not resolve stream: {e}")
         if r["kind"] == "hls":
             try:
-                text = _playlist(r["url"], r.get("headers"), r.get("cookies"), r.get("skip"), label=str(key[1]))
+                text = _playlist(r["url"], r.get("headers"), r.get("cookies"), r.get("skip"),
+                                 label=str(key[1]), max_h=r.get("max_h"))
             except httpx.HTTPError as e:
                 if attempt == 0:
                     continue  # link probably expired, resolve again
                 raise HTTPException(502, f"Upstream playlist failed: {e}")
             if request.method == "GET":
-                log.info("play %s: HLS playlist sent (%s)", key[1],
-                         "chunks relayed" if config.PROXY_SEGMENTS else "direct chunks")
+                log.info("play %s: %s, playlist sent", key[1], r.get("desc", "HLS"))
+            return Response(text if request.method == "GET" else b"",
+                            media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+        if r["kind"] == "dash":
+            if request.method == "GET":
+                log.info("play %s: %s (YouTube DASH as HLS), playlist sent", key[1], r.get("desc"))
+            text = dash.master_playlist(r["video"], r["audio"], r.get("headers") or {}, r.get("skip"))
             return Response(text if request.method == "GET" else b"",
                             media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
         if r["kind"] == "direct":
+            log.info("play %s: %s", key[1], r.get("desc"))
             return RedirectResponse(r["url"], status_code=302)
         if r["kind"] == "mux":
+            log.info("play %s: %s", key[1], r.get("desc"))
             if request.method == "HEAD":
                 return Response(b"", media_type="video/mp2t")
             return StreamingResponse(_mux(r), media_type="video/mp2t")
@@ -225,7 +265,7 @@ def play_youtube(vid: str, request: Request):
 
     def resolve():
         r = yt.resolve_stream(vid, max_h)
-        if r["kind"] == "hls":
+        if r["kind"] in ("hls", "dash"):
             r["skip"] = sponsorblock.skip_ranges(vid)
         return r
 
@@ -260,7 +300,20 @@ def relay_playlist(p: str, s: str, request: Request):
         r.raise_for_status()
     except httpx.HTTPError as e:
         raise HTTPException(502, f"Upstream playlist failed: {e}")
-    text = _rewrite(r.text, str(r.url), d.get("h") or {})
+    text = _cut(_rewrite(r.text, str(r.url), d.get("h") or {}, d.get("k")), d.get("k"), "sub-playlist")
+    return Response(text if request.method == "GET" else b"",
+                    media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+
+
+@app.api_route("/dash", methods=["GET", "HEAD"])
+def relay_dash(p: str, s: str, request: Request):
+    d = proxy.decode(p, s)
+    try:
+        text = dash.media_playlist(d["u"], d.get("h") or {})
+    except Exception as e:
+        log.warning("building playlist from YouTube's index failed: %s", e)
+        raise HTTPException(502, f"Could not read stream index: {e}")
+    text = _cut(text, d.get("k"), "stream")
     return Response(text if request.method == "GET" else b"",
                     media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 

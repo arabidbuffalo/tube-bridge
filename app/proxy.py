@@ -51,8 +51,8 @@ def clean_headers(headers) -> dict:
     return h
 
 
-def _encode(url: str, headers: dict) -> tuple[str, str]:
-    payload = base64.urlsafe_b64encode(json.dumps({"u": url, "h": headers}, separators=(",", ":")).encode()).decode().rstrip("=")
+def _encode(data: dict) -> tuple[str, str]:
+    payload = base64.urlsafe_b64encode(json.dumps(data, separators=(",", ":")).encode()).decode().rstrip("=")
     sig = hmac.new(_key(), payload.encode(), hashlib.sha256).hexdigest()[:32]
     return payload, sig
 
@@ -68,10 +68,14 @@ def is_playlist(url: str) -> bool:
     return urlparse(url).path.lower().endswith(".m3u8")
 
 
-def link(url: str, headers: dict) -> str:
-    """Public URL that relays `url` (a sub-playlist or a media segment)."""
-    payload, sig = _encode(url, headers)
-    route = "hls" if is_playlist(url) else "seg"
+def link(url: str, headers: dict, skip=None, route=None) -> str:
+    """Public URL that relays `url`: route 'hls' (sub-playlist), 'seg' (media bytes) or 'dash'
+    (fragmented MP4 turned into an HLS playlist). `skip` carries SponsorBlock ranges along."""
+    data = {"u": url, "h": headers}
+    if skip:
+        data["k"] = skip
+    payload, sig = _encode(data)
+    route = route or ("hls" if is_playlist(url) else "seg")
     return f"{config.PUBLIC_URL}/{route}?{urlencode({'p': payload, 's': sig})}"
 
 

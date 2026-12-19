@@ -40,6 +40,11 @@ YOUTUBE_COOKIES_FILE = _env("YOUTUBE_COOKIES_FILE")
 
 USER_AGENT = "tube-bridge/1.0"
 
+# Video codecs to use for YouTube's separate video/audio streams, in order of preference.
+# avc1 (H.264) plays everywhere but YouTube only offers it up to 1080p.
+# Add av01 for 1440p/4K (AV1: software decoding on most Apple TVs).
+YT_VIDEO_CODECS = tuple(c.strip() for c in _env("YT_VIDEO_CODECS", "avc1").split(",") if c.strip())
+
 # Relay video chunks through tube-bridge (fixes CDNs that reject Jellyfin/Infuse).
 PROXY_SEGMENTS = _env("PROXY_SEGMENTS", "true").lower() not in ("0", "false", "no", "off")
 

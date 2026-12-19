@@ -87,9 +87,19 @@ def _has(v):
     return v not in (None, "none")
 
 
+def _slim(f: dict, headers: dict) -> dict:
+    keep = ("url", "vcodec", "acodec", "width", "height", "fps", "tbr", "abr", "ext", "format_id")
+    d = {k: f.get(k) for k in keep}
+    d["headers"] = f.get("http_headers") or headers
+    return d
+
+
 def pick_stream(info: dict, max_h: int) -> dict:
-    """Prefers a muxed HLS rendition (seekable, plays natively in Infuse).
-    Falls back to remuxing separate video+audio on the fly, then a progressive file."""
+    """Picks how to play a video, best option first:
+    1. ready-made HLS with audio+video together (signed-in sessions only, since mid-2026)
+    2. an HLS master playlist with separate audio
+    3. the separate video+audio MP4 files, turned into HLS by tube-bridge (see dash.py)
+    4. remuxing video+audio with ffmpeg (no seeking) / a progressive file."""
     fmts = info.get("formats") or []
     headers = info.get("http_headers") or {}
 
@@ -99,26 +109,46 @@ def pick_stream(info: dict, max_h: int) -> dict:
             return max(ok, key=lambda f: ((f.get("height") or 0), f.get("tbr") or 0))
         return min(cands, key=lambda f: f.get("height") or 0) if cands else None
 
-    hls = [f for f in fmts if str(f.get("protocol", "")).startswith("m3u8")
-           and _has(f.get("vcodec")) and f.get("acodec") != "none"]
-    f = best(hls)
+    hls = [f for f in fmts if str(f.get("protocol", "")).startswith("m3u8")]
+    muxed = [f for f in hls if _has(f.get("vcodec")) and _has(f.get("acodec"))]
+    f = best(muxed)
     if f:
-        return {"kind": "hls", "url": f["url"], "headers": f.get("http_headers") or headers}
+        return {"kind": "hls", "url": f["url"], "headers": f.get("http_headers") or headers, "desc": f"HLS {f.get('height')}p"}
+    masters = [f for f in hls if f.get("manifest_url") and _has(f.get("vcodec"))]
+    f = best(masters)
+    if f:
+        return {"kind": "hls", "url": f["manifest_url"], "headers": f.get("http_headers") or headers,
+                "max_h": max_h, "desc": "HLS master"}
 
     https = [f for f in fmts if f.get("protocol") in ("https", "http")]
+
+    def codec_rank(f):
+        v = str(f.get("vcodec", ""))
+        return next((i for i, c in enumerate(config.YT_VIDEO_CODECS) if v.startswith(c)), None)
+
+    vids = [f for f in https if _has(f.get("vcodec")) and not _has(f.get("acodec"))
+            and f.get("ext") == "mp4" and codec_rank(f) is not None]
+    auds = [f for f in https if _has(f.get("acodec")) and not _has(f.get("vcodec"))
+            and f.get("ext") == "m4a" and str(f.get("acodec", "")).startswith("mp4a")]
+    if vids and auds:
+        ok = [f for f in vids if (f.get("height") or 0) <= max_h] or [min(vids, key=lambda f: f.get("height") or 0)]
+        v = max(ok, key=lambda f: ((f.get("height") or 0), -codec_rank(f), f.get("tbr") or 0))
+        a = max(auds, key=lambda f: f.get("abr") or f.get("tbr") or 0)
+        return {"kind": "dash", "video": _slim(v, headers), "audio": _slim(a, headers), "headers": headers,
+                "desc": f"{v.get('height')}p {str(v.get('vcodec')).split('.')[0]} + {str(a.get('acodec')).split('.')[0]}"}
+
     vids = [f for f in https if _has(f.get("vcodec")) and not _has(f.get("acodec"))
             and str(f.get("vcodec", "")).startswith("avc1")]
-    auds = [f for f in https if _has(f.get("acodec")) and not _has(f.get("vcodec"))
-            and str(f.get("acodec", "")).startswith("mp4a")]
     v = best(vids)
     if v and auds:
         a = max(auds, key=lambda f: f.get("abr") or 0)
-        return {"kind": "mux", "video": v["url"], "audio": a["url"], "headers": v.get("http_headers") or headers}
+        return {"kind": "mux", "video": v["url"], "audio": a["url"], "headers": v.get("http_headers") or headers,
+                "desc": "ffmpeg remux"}
 
     prog = [f for f in https if _has(f.get("vcodec")) and _has(f.get("acodec"))]
     f = best(prog)
     if f:
-        return {"kind": "direct", "url": f["url"]}
+        return {"kind": "direct", "url": f["url"], "desc": f"progressive {f.get('height')}p"}
     raise RuntimeError("no playable format found")
 
 
