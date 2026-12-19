@@ -84,7 +84,18 @@ def upstream_headers(d: dict) -> dict:
     return h
 
 
-def link(url: str, headers: dict, skip=None, route=None, auth=None) -> str:
+# ffmpeg >= 7.1 (used by Jellyfin) only accepts HLS segments whose URL ends in a known
+# extension that matches the actual format, so relay links end in a real file name.
+SEGMENT_EXTS = ("ts", "m4s", "mp4", "m4a", "m4v", "aac", "mp3", "ac3", "eac3", "vtt", "webvtt", "cmfv", "cmfa", "mkv")
+
+
+def _ext(url: str, default: str) -> str:
+    path = urlparse(url).path.lower()
+    ext = path.rsplit(".", 1)[-1] if "." in path.rsplit("/", 1)[-1] else ""
+    return ext if ext in SEGMENT_EXTS else default
+
+
+def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None) -> str:
     """Public URL that relays `url`: route 'hls' (sub-playlist), 'seg' (media bytes) or 'dash'
     (fragmented MP4 turned into an HLS playlist). `skip` carries SponsorBlock ranges along."""
     data = {"u": url, "h": headers}
@@ -92,9 +103,15 @@ def link(url: str, headers: dict, skip=None, route=None, auth=None) -> str:
         data["k"] = skip
     if auth:
         data["a"] = auth
-    payload, sig = _encode(data)
     route = route or ("hls" if is_playlist(url) else "seg")
-    return f"{config.PUBLIC_URL}/{route}?{urlencode({'p': payload, 's': sig})}"
+    if route == "dash" and ext:
+        data["x"] = ext
+    payload, sig = _encode(data)
+    if route == "seg":
+        name = "seg." + (ext or _ext(url, "ts"))
+    else:
+        name = "index.m3u8"
+    return f"{config.PUBLIC_URL}/{route}/{sig}/{payload}/{name}"
 
 
 def decode(payload: str, sig: str) -> dict:

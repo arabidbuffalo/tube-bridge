@@ -26,10 +26,12 @@ logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per video chunk
 
 
 class _QuietRelay(logging.Filter):
-    """Hide access-log lines for relayed chunks and the UI's status polling."""
+    """Hide successful access-log lines for relayed chunks and the UI's status polling (errors still show)."""
     def filter(self, record):
         msg = record.getMessage()
-        return not any(x in msg for x in ('"GET /seg?', '"HEAD /seg?', '"GET /hls?', '"GET /dash?', '"GET /api/state', '"GET /health'))
+        noisy = any(x in msg for x in ('/seg', '/hls', '/dash', '"GET /api/state', '"GET /health'))
+        ok = any(x in msg for x in ('" 200', '" 206', '" 304'))
+        return not (noisy and ok)
 
 
 logging.getLogger("uvicorn.access").addFilter(_QuietRelay())
@@ -300,8 +302,14 @@ async def relay_segment(p: str, s: str, request: Request):
     return await proxy.relay_segment(p, s, request)
 
 
+@app.api_route("/seg/{s}/{p}/{name}", methods=["GET", "HEAD"])
+async def relay_segment_path(s: str, p: str, name: str, request: Request):
+    return await proxy.relay_segment(p, s, request)
+
+
+@app.api_route("/hls/{s}/{p}/{name}", methods=["GET", "HEAD"])
 @app.api_route("/hls", methods=["GET", "HEAD"])
-def relay_playlist(p: str, s: str, request: Request):
+def relay_playlist(p: str, s: str, request: Request, name: str = ""):
     d = proxy.decode(p, s)
     try:
         r = httpx.get(d["u"], headers=proxy.upstream_headers(d), timeout=20, follow_redirects=True)
@@ -314,11 +322,12 @@ def relay_playlist(p: str, s: str, request: Request):
                     media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 
 
+@app.api_route("/dash/{s}/{p}/{name}", methods=["GET", "HEAD"])
 @app.api_route("/dash", methods=["GET", "HEAD"])
-def relay_dash(p: str, s: str, request: Request):
+def relay_dash(p: str, s: str, request: Request, name: str = ""):
     d = proxy.decode(p, s)
     try:
-        text = dash.media_playlist(d["u"], d.get("h") or {})
+        text = dash.media_playlist(d["u"], d.get("h") or {}, d.get("x") or "mp4")
     except Exception as e:
         log.warning("building playlist from YouTube's index failed: %s", e)
         raise HTTPException(502, f"Could not read stream index: {e}")

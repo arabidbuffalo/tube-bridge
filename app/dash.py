@@ -102,9 +102,9 @@ def index(url: str, headers: dict):
     return result
 
 
-def media_playlist(url: str, headers: dict) -> str:
+def media_playlist(url: str, headers: dict, ext: str = "mp4") -> str:
     init_len, segs = index(url, headers)
-    link = proxy.link(url, headers, route="seg")
+    link = proxy.link(url, headers, route="seg", ext=ext)
     target = max(1, math.ceil(max((s[2] for s in segs), default=1)))
     out = ["#EXTM3U", "#EXT-X-VERSION:7", f"#EXT-X-TARGETDURATION:{target}", "#EXT-X-PLAYLIST-TYPE:VOD",
            "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-INDEPENDENT-SEGMENTS",
@@ -118,8 +118,8 @@ def media_playlist(url: str, headers: dict) -> str:
 def master_playlist(video: dict, audio: dict, headers: dict, skip=None) -> str:
     vh = proxy.clean_headers(video.get("headers") or headers)
     ah = proxy.clean_headers(audio.get("headers") or headers)
-    vlink = proxy.link(video["url"], vh, skip=skip, route="dash")
-    alink = proxy.link(audio["url"], ah, skip=skip, route="dash")
+    vlink = proxy.link(video["url"], vh, skip=skip, route="dash", ext="mp4")
+    alink = proxy.link(audio["url"], ah, skip=skip, route="dash", ext="m4a")
     bw = int(((video.get("tbr") or 2500) + (audio.get("abr") or 128)) * 1000)
     attrs = [f"BANDWIDTH={bw}", f'CODECS="{video["vcodec"]},{audio["acodec"]}"', 'AUDIO="aud"']
     if video.get("width") and video.get("height"):
