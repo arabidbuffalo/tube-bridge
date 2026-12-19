@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import config, db, library, sync
+from . import config, db, library, sync, updater
 from . import floatplane as fp
 from . import youtube as yt
 
@@ -30,6 +30,7 @@ async def lifespan(app):
     if not config.FLOATPLANE_SAILS_SID:
         db.set_setting("fp_user", "")
     threading.Thread(target=sync.scheduler_loop, daemon=True).start()
+    threading.Thread(target=updater.loop, daemon=True).start()
     yield
 
 
@@ -61,7 +62,8 @@ def state():
                        "error": db.get_setting("fp_error"), "shows": fp_shows},
         "youtube_cookies": config.youtube_cookie_mode(),
         "settings": {"max_height": config.MAX_HEIGHT, "backfill": config.BACKFILL,
-                     "interval": config.SYNC_INTERVAL_MINUTES},
+                     "interval": config.SYNC_INTERVAL_MINUTES, "ytdlp": yt.yt_dlp.version.__version__,
+                     "ytdlp_update": config.YTDLP_UPDATE_TIME},
         "sync": {"running": sync.status["running"], "last_run": sync.status["last_run"],
                  "log": list(sync.status["log"])[-60:]},
         "jellyfin": bool(config.JELLYFIN_URL and config.JELLYFIN_API_KEY),

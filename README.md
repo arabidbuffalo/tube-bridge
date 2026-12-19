@@ -30,6 +30,7 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 | `MAX_HEIGHT` | Highest quality to stream (default `1080`). |
 | `BACKFILL` | How many of the newest videos to add per channel (default `25`). |
 | `SYNC_INTERVAL_MINUTES` | How often to check for new videos (default `60`). |
+| `YTDLP_UPDATE_TIME` | Daily yt-dlp update time, 24h in your `TZ` (default `00:00`). Leave empty to disable. |
 | `JELLYFIN_URL`, `JELLYFIN_API_KEY` | Optional. tube-bridge asks Jellyfin to rescan as soon as new videos arrive. |
 
 Wrap cookie values in single quotes. Restart the container after you edit `.env`: `docker compose up -d`.
@@ -81,7 +82,7 @@ Episodes are numbered 1, 2, 3… in upload order within each year.
 
 ## Troubleshooting
 
-- **YouTube suddenly won't play:** restart the container. yt-dlp updates itself on every start (`UPDATE_YTDLP=1`), and YouTube changes often.
+- **YouTube suddenly won't play:** restart the container. yt-dlp updates itself every day at midnight and on every start, because YouTube changes often. After a midnight update that installs a new version, tube-bridge waits for any running sync to finish, then restarts itself so the new version loads. This relies on `restart: unless-stopped` in `docker-compose.yml`.
 - **Floatplane shows an error:** the cookie has expired. Paste a fresh one into `.env` and restart.
 - **Descriptions or thumbnails are missing in Jellyfin:** confirm the online metadata fetchers are off and Nfo is on. Then choose *Refresh metadata → Replace all metadata* on the library.
 - **Video won't play away from home:** `PUBLIC_URL` is a LAN address. Use something you can reach remotely, such as Tailscale.

@@ -1,6 +1,7 @@
 """All configuration comes from environment variables (see .env.example)."""
 import logging
 import os
+import re
 from pathlib import Path
 
 log = logging.getLogger("config")
@@ -35,6 +36,12 @@ YOUTUBE_COOKIES = _env("YOUTUBE_COOKIES")
 YOUTUBE_COOKIES_FILE = _env("YOUTUBE_COOKIES_FILE")
 
 USER_AGENT = "tube-bridge/1.0"
+
+# Daily yt-dlp update time (24h, container local time). Empty = disabled.
+YTDLP_UPDATE_TIME = _env("YTDLP_UPDATE_TIME", "00:00")
+if YTDLP_UPDATE_TIME and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", YTDLP_UPDATE_TIME):
+    log.warning("YTDLP_UPDATE_TIME %r is not HH:MM; using 00:00", YTDLP_UPDATE_TIME)
+    YTDLP_UPDATE_TIME = "00:00"
 
 
 def youtube_cookiefile():
