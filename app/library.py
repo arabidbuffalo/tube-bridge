@@ -105,3 +105,28 @@ def renumber(season_dir: Path) -> int:
 
 def renumber_all(root: Path) -> int:
     return sum(renumber(d) for d in root.glob("*/*/*/") if d.name.startswith("Season "))
+
+
+_PLAY = re.compile(r"^(?P<base>https?://\S+?)/play/(?P<src>yt|fp)/(?P<id>[\w-]+?)(?:\.m3u8)?\s*$")
+
+
+def stream_link(public_url: str, src: str, vid: str) -> str:
+    return f"{public_url}/play/{src}/{vid}.m3u8"
+
+
+def update_stream_links(root: Path, public_url: str) -> int:
+    """Rewrite .strm files to the current link format (and PUBLIC_URL, if it changed)."""
+    changed = 0
+    for p in root.rglob("*.strm"):
+        try:
+            text = p.read_text(encoding="utf-8").strip()
+        except OSError:
+            continue
+        m = _PLAY.match(text)
+        if not m:
+            continue
+        new = stream_link(public_url, m["src"], m["id"])
+        if new != text:
+            p.write_text(new + "\n", encoding="utf-8")
+            changed += 1
+    return changed

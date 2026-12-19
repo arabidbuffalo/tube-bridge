@@ -93,7 +93,7 @@ def sync_youtube(touched: set) -> int:
                 path = library.write_episode(
                     show_dir, uid_type="youtube", uid=vid, title=info.get("title") or vid,
                     plot=info.get("description") or "", published=pub, runtime_s=info.get("duration"),
-                    stream_url=f"{config.PUBLIC_URL}/play/yt/{vid}", thumb_url=info.get("thumbnail"),
+                    stream_url=library.stream_link(config.PUBLIC_URL, "yt", vid), thumb_url=info.get("thumbnail"),
                     studio="YouTube")
                 touched.add(path.parent)
                 db.q("INSERT OR REPLACE INTO items(source,item_id,grp,path,published) VALUES('yt',?,?,?,?)",
@@ -155,7 +155,7 @@ def sync_floatplane(touched: set) -> int:
                         show_dir, uid_type="floatplane", uid=att, title=title,
                         plot=fp.html_to_text(post.get("text")), published=pub,
                         runtime_s=(post.get("metadata") or {}).get("videoDuration"),
-                        stream_url=f"{config.PUBLIC_URL}/play/fp/{att}", thumb_url=fp.thumb(post),
+                        stream_url=library.stream_link(config.PUBLIC_URL, "fp", att), thumb_url=fp.thumb(post),
                         studio="Floatplane")
                     touched.add(path.parent)
                     db.q("INSERT OR REPLACE INTO items(source,item_id,grp,path,published) VALUES('fp',?,?,?,?)",

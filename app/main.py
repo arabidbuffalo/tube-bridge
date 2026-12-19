@@ -43,12 +43,16 @@ async def lifespan(app):
     config.reset_generated_cookies()
     if not config.FLOATPLANE_SAILS_SID:
         db.set_setting("fp_user", "")
-    def fix_numbers():
+    def fix_library():
+        links = library.update_stream_links(config.LIBRARY_DIR, config.PUBLIC_URL)
+        if links:
+            sync.note(f"Updated {links} stream link(s) to the .m3u8 format")
         changed = library.renumber_all(config.LIBRARY_DIR)
         if changed:
             sync.note(f"Fixed episode numbers in {changed} file(s)")
+        if links or changed:
             sync.refresh_jellyfin()
-    threading.Thread(target=fix_numbers, daemon=True).start()
+    threading.Thread(target=fix_library, daemon=True).start()
     threading.Thread(target=sync.scheduler_loop, daemon=True).start()
     threading.Thread(target=updater.loop, daemon=True).start()
     yield
@@ -324,6 +328,7 @@ def _serve(key, resolver, request: Request):
 
 @app.api_route("/play/yt/{vid}", methods=["GET", "HEAD"])
 def play_youtube(vid: str, request: Request):
+    vid = vid.removesuffix(".m3u8")  # .strm links end in .m3u8 so players know it's HLS
     if not re.fullmatch(r"[\w-]{11}", vid):
         raise HTTPException(400, "bad id")
     max_h = config.MAX_HEIGHT
@@ -344,6 +349,7 @@ def play_youtube(vid: str, request: Request):
 
 @app.api_route("/play/fp/{vid}", methods=["GET", "HEAD"])
 def play_floatplane(vid: str, request: Request):
+    vid = vid.removesuffix(".m3u8")
     if not re.fullmatch(r"[\w-]{4,64}", vid):
         raise HTTPException(400, "bad id")
     sid = config.FLOATPLANE_SAILS_SID
