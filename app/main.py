@@ -59,6 +59,24 @@ STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 # Browser players (Jellyfin's web client uses hls.js) fetch our playlists and chunks
 # from the Jellyfin page's origin, which browsers only allow with CORS headers.
+@app.middleware("http")
+async def _trace(request: Request, call_next):
+    if not config.LOG_RELAY or not request.url.path.startswith(("/play", "/seg", "/hls", "/dash")):
+        return await call_next(request)
+    started = time.time()
+    try:
+        response = await call_next(request)
+    except Exception as e:
+        log.warning("TRACE %s %s -> crashed: %s", request.method, request.url.path[:60], e)
+        raise
+    log.info("TRACE %s %s %s | range=%s | %s %s %s | %.1fs | %s",
+             request.client.host if request.client else "?", request.method, request.url.path[:60],
+             request.headers.get("range", "-"), response.status_code,
+             response.headers.get("content-type", "-"), response.headers.get("content-length", "-"),
+             time.time() - started, request.headers.get("user-agent", "-")[:60])
+    return response
+
+
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "HEAD", "OPTIONS"],
                    allow_headers=["*"], expose_headers=["Content-Length", "Content-Range", "Accept-Ranges"])
 

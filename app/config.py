@@ -45,6 +45,9 @@ USER_AGENT = "tube-bridge/1.0"
 # Add av01 for 1440p/4K (AV1: software decoding on most Apple TVs).
 YT_VIDEO_CODECS = tuple(c.strip() for c in _env("YT_VIDEO_CODECS", "avc1").split(",") if c.strip())
 
+# Log every playback request (player, range, status). For troubleshooting only.
+LOG_RELAY = _env("LOG_RELAY", "false").lower() in ("1", "true", "yes", "on")
+
 # Relay video chunks through tube-bridge (fixes CDNs that reject Jellyfin/Infuse).
 PROXY_SEGMENTS = _env("PROXY_SEGMENTS", "true").lower() not in ("0", "false", "no", "off")
 
