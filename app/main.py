@@ -167,11 +167,11 @@ def _limit_variants(text: str, max_h: int) -> str:
     return "\n".join(out) + "\n"
 
 
-def _rewrite(text: str, base: str, headers: dict, skip=None) -> str:
+def _rewrite(text: str, base: str, headers: dict, skip=None, auth=None) -> str:
     """Make every URI absolute and, when PROXY_SEGMENTS is on, route it back through us."""
     def fix(uri):
         absolute = urljoin(base, uri)
-        return proxy.link(absolute, headers, skip=skip) if config.PROXY_SEGMENTS else absolute
+        return proxy.link(absolute, headers, skip=skip, auth=auth) if config.PROXY_SEGMENTS else absolute
 
     out = []
     for line in text.splitlines():
@@ -199,7 +199,9 @@ def _playlist(url, headers=None, cookies=None, skip=None, label="", max_h=None) 
     r = httpx.get(url, headers=h, cookies=cookies, timeout=20, follow_redirects=True)
     r.raise_for_status()
     text = _limit_variants(r.text, max_h) if max_h else r.text
-    return _cut(_rewrite(text, str(r.url), h, skip), skip, label)
+    if "#EXT-X-KEY" in text:
+        log.info("%s: stream is encrypted (key requests relayed%s)", label, " with login" if cookies else "")
+    return _cut(_rewrite(text, str(r.url), h, skip, auth="fp" if cookies else None), skip, label)
 
 
 def _mux(r):
@@ -282,7 +284,8 @@ def play_floatplane(vid: str, request: Request):
     max_h = config.MAX_HEIGHT
 
     def resolve():
-        return {"kind": "hls", "url": fp.Client(sid).stream_url(vid, max_h), "cookies": {"sails.sid": sid}}
+        return {"kind": "hls", "url": fp.Client(sid).stream_url(vid, max_h), "cookies": {"sails.sid": sid},
+                "desc": "Floatplane HLS"}
 
     return _serve(("fp", vid), resolve, request)
 
@@ -296,11 +299,12 @@ async def relay_segment(p: str, s: str, request: Request):
 def relay_playlist(p: str, s: str, request: Request):
     d = proxy.decode(p, s)
     try:
-        r = httpx.get(d["u"], headers=d.get("h") or {}, timeout=20, follow_redirects=True)
+        r = httpx.get(d["u"], headers=proxy.upstream_headers(d), timeout=20, follow_redirects=True)
         r.raise_for_status()
     except httpx.HTTPError as e:
+        log.warning("sub-playlist fetch failed: %s", e)
         raise HTTPException(502, f"Upstream playlist failed: {e}")
-    text = _cut(_rewrite(r.text, str(r.url), d.get("h") or {}, d.get("k")), d.get("k"), "sub-playlist")
+    text = _cut(_rewrite(r.text, str(r.url), d.get("h") or {}, d.get("k"), d.get("a")), d.get("k"), "sub-playlist")
     return Response(text if request.method == "GET" else b"",
                     media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 

@@ -82,11 +82,13 @@ class Client:
         if not cands:
             raise FloatplaneError("no playable variants (is this post included in your plan?)")
         ok = [c for c in cands if c[0] <= max_h]
-        h, url, origins = max(ok) if ok else min(cands)
+        h, url, origins = max(ok, key=lambda c: c[0]) if ok else min(cands, key=lambda c: c[0])
         if not url.startswith("http"):
             if not origins:
                 raise FloatplaneError("variant has no origin")
             url = origins[0].rstrip("/") + url
+        if "{" in url:
+            raise FloatplaneError(f"unexpected templated stream URL from Floatplane: {url[:120]}")
         return url
 
 

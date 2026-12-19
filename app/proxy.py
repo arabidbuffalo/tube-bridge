@@ -68,12 +68,30 @@ def is_playlist(url: str) -> bool:
     return urlparse(url).path.lower().endswith(".m3u8")
 
 
-def link(url: str, headers: dict, skip=None, route=None) -> str:
+def _auth_headers(d: dict, url: str) -> dict:
+    """Floatplane's key/playlist endpoints need the login cookie. It's never put in our URLs;
+    links only carry a flag and the cookie is added here, for floatplane.com hosts only."""
+    host = (urlparse(url).hostname or "").lower()
+    if d.get("a") == "fp" and config.FLOATPLANE_SAILS_SID and (host == "floatplane.com" or host.endswith(".floatplane.com")):
+        return {"Cookie": f"sails.sid={config.FLOATPLANE_SAILS_SID}",
+                "Origin": "https://www.floatplane.com", "Referer": "https://www.floatplane.com/"}
+    return {}
+
+
+def upstream_headers(d: dict) -> dict:
+    h = dict(d.get("h") or {})
+    h.update(_auth_headers(d, d["u"]))
+    return h
+
+
+def link(url: str, headers: dict, skip=None, route=None, auth=None) -> str:
     """Public URL that relays `url`: route 'hls' (sub-playlist), 'seg' (media bytes) or 'dash'
     (fragmented MP4 turned into an HLS playlist). `skip` carries SponsorBlock ranges along."""
     data = {"u": url, "h": headers}
     if skip:
         data["k"] = skip
+    if auth:
+        data["a"] = auth
     payload, sig = _encode(data)
     route = route or ("hls" if is_playlist(url) else "seg")
     return f"{config.PUBLIC_URL}/{route}?{urlencode({'p': payload, 's': sig})}"
@@ -98,7 +116,7 @@ _PASS = ("content-type", "content-length", "content-range", "accept-ranges", "co
 
 async def relay_segment(payload: str, sig: str, request: Request):
     d = _decode(payload, sig)
-    headers = dict(d.get("h") or {})
+    headers = upstream_headers(d)
     if "range" in request.headers:
         headers["Range"] = request.headers["range"]
     c = client()
@@ -108,7 +126,8 @@ async def relay_segment(payload: str, sig: str, request: Request):
         log.warning("segment fetch failed (%s): %s", urlparse(d["u"]).hostname, e)
         raise HTTPException(502, "upstream segment failed")
     if upstream.status_code >= 400:
-        log.warning("segment upstream returned HTTP %s from %s", upstream.status_code, urlparse(d["u"]).hostname)
+        log.warning("segment upstream returned HTTP %s from %s%s", upstream.status_code, urlparse(d["u"]).hostname,
+                    urlparse(d["u"]).path[:60])
     out_headers = {k: v for k, v in upstream.headers.items() if k.lower() in _PASS}
 
     async def body():
