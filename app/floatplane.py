@@ -29,7 +29,12 @@ class Client:
     def _get(self, path, **params):
         r = self.http.get(path, params=params)
         if r.status_code in (401, 403):
-            raise FloatplaneError("Floatplane rejected the login cookie (it has probably expired) – paste a fresh sails.sid.")
+            body = r.text[:2000].lower()
+            if "<html" in body and ("cloudflare" in body or "cf-ray" in {k.lower() for k in r.headers}):
+                raise FloatplaneError(f"Floatplane's firewall blocked the request (HTTP {r.status_code}). "
+                                      "This isn't your cookie; try again later.")
+            raise FloatplaneError(f"Floatplane rejected the login cookie (HTTP {r.status_code}). Copy a fresh "
+                                  "sails.sid, put it in .env, and redeploy the stack (a plain restart doesn't reload .env).")
         r.raise_for_status()
         return r.json()
 

@@ -29,7 +29,10 @@ JELLYFIN_API_KEY = _env("JELLYFIN_API_KEY")
 FLOATPLANE_SAILS_SID = _env("FLOATPLANE_SAILS_SID")
 if FLOATPLANE_SAILS_SID.startswith("sails.sid="):
     FLOATPLANE_SAILS_SID = FLOATPLANE_SAILS_SID.split("=", 1)[1]
-FLOATPLANE_SAILS_SID = FLOATPLANE_SAILS_SID.rstrip(";")
+FLOATPLANE_SAILS_SID = FLOATPLANE_SAILS_SID.rstrip(";").replace('"', "").strip()
+# Browsers can show the cookie URL-decoded ("s:abc…"); Floatplane expects it encoded ("s%3Aabc…")
+if FLOATPLANE_SAILS_SID.startswith("s:"):
+    FLOATPLANE_SAILS_SID = "s%3A" + FLOATPLANE_SAILS_SID[2:]
 
 # --- YouTube (optional): either a cookie header string or a Netscape cookies.txt path
 YOUTUBE_COOKIES = _env("YOUTUBE_COOKIES")
