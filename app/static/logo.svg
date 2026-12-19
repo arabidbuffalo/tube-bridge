@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="tube-bridge">
+  <defs>
+    <radialGradient id="glow" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="#ff79c6" stop-opacity=".6"/><stop offset="1" stop-color="#ff79c6" stop-opacity="0"/></radialGradient>
+    <clipPath id="tile"><rect width="512" height="512" rx="112"/></clipPath>
+    <clipPath id="tube"><circle cx="256" cy="256" r="196"/></clipPath>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="512" height="512" fill="#282a36"/>
+    <circle cx="256" cy="256" r="196" fill="#44475a"/>
+    <circle cx="256" cy="256" r="160" fill="#383a4a"/>
+    <circle cx="256" cy="256" r="124" fill="#2c2e3b"/>
+    <circle cx="256" cy="256" r="90" fill="#21222c"/>
+    <circle cx="256" cy="256" r="58" fill="#191a21"/>
+    <!-- tunnel lights -->
+    <circle cx="256" cy="256" r="178" fill="none" stroke="#8be9fd" stroke-width="6" stroke-dasharray="2 40" stroke-linecap="round" opacity=".8"/>
+    <circle cx="256" cy="256" r="142" fill="none" stroke="#8be9fd" stroke-width="5" stroke-dasharray="2 34" stroke-linecap="round" opacity=".55"/>
+    <circle cx="256" cy="256" r="107" fill="none" stroke="#8be9fd" stroke-width="4" stroke-dasharray="2 28" stroke-linecap="round" opacity=".35"/>
+    <circle cx="256" cy="256" r="80" fill="url(#glow)"/>
+    <path d="M240 232 L282 256 L240 280Z" fill="#ff79c6" stroke="#ff79c6" stroke-width="10" stroke-linejoin="round"/>
+    <!-- rails + data packets -->
+    <g clip-path="url(#tube)" stroke-linecap="round">
+      <path d="M244 300 L150 460" stroke="#6272a4" stroke-width="8"/>
+      <path d="M268 300 L362 460" stroke="#6272a4" stroke-width="8"/>
+      <path d="M252 306 L220 460" stroke="#50fa7b" stroke-width="10" stroke-dasharray="10 22"/>
+      <path d="M260 306 L292 460" stroke="#f1fa8c" stroke-width="10" stroke-dasharray="10 22" stroke-dashoffset="14"/>
+    </g>
+    <circle cx="256" cy="256" r="196" fill="none" stroke="#bd93f9" stroke-width="14"/>
+  </g>
+</svg>

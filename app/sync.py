@@ -1,0 +1,167 @@
+import logging
+import threading
+import time
+from collections import deque
+from datetime import datetime
+
+import httpx
+
+from . import config, db, library
+from . import floatplane as fp
+from . import youtube as yt
+
+log = logging.getLogger("sync")
+_lock = threading.Lock()
+status = {"running": False, "last_run": None, "log": deque(maxlen=150)}
+
+
+def note(msg):
+    status["log"].append(f"{datetime.now():%m-%d %H:%M:%S}  {msg}")
+    log.info(msg)
+
+
+def start_background():
+    threading.Thread(target=run_sync, daemon=True).start()
+
+
+def scheduler_loop():
+    time.sleep(10)
+    while True:
+        run_sync()
+        time.sleep(max(5, config.SYNC_INTERVAL_MINUTES) * 60)
+
+
+def run_sync() -> bool:
+    if not _lock.acquire(blocking=False):
+        return False
+    status["running"] = True
+    try:
+        note("Sync started")
+        touched: set = set()
+        added = sync_youtube(touched) + sync_floatplane(touched)
+        for season_dir in touched:
+            library.renumber(season_dir)
+        note(f"Sync finished: {added} new item(s)")
+        if added:
+            refresh_jellyfin()
+    except Exception as e:
+        log.exception("sync failed")
+        note(f"Sync failed: {e}")
+    finally:
+        status["running"] = False
+        status["last_run"] = datetime.now().isoformat(timespec="seconds")
+        _lock.release()
+    return True
+
+
+def _known(source):
+    return {r["item_id"] for r in db.q("SELECT item_id FROM items WHERE source=?", (source,))}
+
+
+def _now():
+    return datetime.now().isoformat(timespec="seconds")
+
+
+def sync_youtube(touched: set) -> int:
+    backfill = config.BACKFILL
+    known, added = _known("yt"), 0
+    root = config.LIBRARY_DIR / "youtube"
+    for sub in db.q("SELECT * FROM subs"):
+        name, gid = sub["name"], str(sub["id"])
+        try:
+            new = [v for v in yt.list_video_ids(sub["url"], backfill) if v not in known]
+            show_dir = library.write_show(root, name, plot=sub["description"], poster_url=sub["avatar"],
+                                          fanart_url=sub["banner"], studio="YouTube",
+                                          uid_type="youtube", uid=sub["channel_id"])
+            if new:
+                note(f"{name}: {len(new)} new video(s)")
+            for vid in new:
+                try:
+                    info = yt.video_info(vid)
+                except Exception as e:
+                    msg = str(e)
+                    if yt.is_permanent_error(msg):
+                        db.q("INSERT OR IGNORE INTO items(source,item_id,grp,path) VALUES('yt',?,?,'')", (vid, gid))
+                        known.add(vid)
+                    note(f"  skipped {vid}: {msg[:140]}")
+                    continue
+                if info.get("live_status") in ("is_upcoming", "is_live"):
+                    continue  # pick it up once the premiere / stream is over
+                pub = yt.published(info)
+                path = library.write_episode(
+                    show_dir, uid_type="youtube", uid=vid, title=info.get("title") or vid,
+                    plot=info.get("description") or "", published=pub, runtime_s=info.get("duration"),
+                    stream_url=f"{config.PUBLIC_URL}/play/yt/{vid}", thumb_url=info.get("thumbnail"),
+                    studio="YouTube")
+                touched.add(path.parent)
+                db.q("INSERT OR REPLACE INTO items(source,item_id,grp,path,published) VALUES('yt',?,?,?,?)",
+                     (vid, gid, str(path), pub.isoformat()))
+                known.add(vid)
+                added += 1
+            db.q("UPDATE subs SET last_sync=?, last_error=NULL WHERE id=?", (_now(), sub["id"]))
+        except Exception as e:
+            db.q("UPDATE subs SET last_error=? WHERE id=?", (str(e)[:300], sub["id"]))
+            note(f"{name}: {e}")
+    return added
+
+
+def sync_floatplane(touched: set) -> int:
+    sid = config.FLOATPLANE_SAILS_SID
+    if not sid:
+        return 0
+    backfill = config.BACKFILL
+    known, added = _known("fp"), 0
+    root = config.LIBRARY_DIR / "floatplane"
+    client = fp.Client(sid)
+    try:
+        me = client.me()
+        db.set_setting("fp_user", me.get("username") or me.get("email") or "connected")
+        creators = client.subscribed_creator_ids()
+        db.set_setting("fp_error", "")
+    except Exception as e:
+        db.set_setting("fp_error", str(e))
+        note(f"Floatplane: {e}")
+        return 0
+    for cid in creators:
+        try:
+            creator = client.creator(cid)
+            for post in client.video_posts(cid, backfill):
+                atts = [a if isinstance(a, str) else (a or {}).get("id") for a in post.get("videoAttachments") or []]
+                atts = [a for a in atts if a]
+                for n, att in enumerate(atts, 1):
+                    if att in known:
+                        continue
+                    show = fp.show_for(creator, post)
+                    show_dir = library.write_show(root, show["name"], plot=show["plot"], poster_url=show["poster"],
+                                                  fanart_url=show["fanart"], studio="Floatplane",
+                                                  uid_type="floatplane", uid=show["id"])
+                    title = post.get("title") or att
+                    if len(atts) > 1:
+                        title += f" (Part {n})"
+                    pub = fp.parse_date(post["releaseDate"])
+                    path = library.write_episode(
+                        show_dir, uid_type="floatplane", uid=att, title=title,
+                        plot=fp.html_to_text(post.get("text")), published=pub,
+                        runtime_s=(post.get("metadata") or {}).get("videoDuration"),
+                        stream_url=f"{config.PUBLIC_URL}/play/fp/{att}", thumb_url=fp.thumb(post),
+                        studio="Floatplane")
+                    touched.add(path.parent)
+                    db.q("INSERT OR REPLACE INTO items(source,item_id,grp,path,published) VALUES('fp',?,?,?,?)",
+                         (att, show["name"], str(path), pub.isoformat()))
+                    known.add(att)
+                    added += 1
+            note(f"Floatplane {creator.get('title', cid)}: checked")
+        except Exception as e:
+            note(f"Floatplane creator {cid}: {e}")
+    return added
+
+
+def refresh_jellyfin():
+    if not (config.JELLYFIN_URL and config.JELLYFIN_API_KEY):
+        return
+    try:
+        httpx.post(f"{config.JELLYFIN_URL}/Library/Refresh",
+                   headers={"X-Emby-Token": config.JELLYFIN_API_KEY}, timeout=15).raise_for_status()
+        note("Asked Jellyfin to rescan libraries")
+    except Exception as e:
+        note(f"Jellyfin refresh failed: {e}")

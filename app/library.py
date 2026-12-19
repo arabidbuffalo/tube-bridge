@@ -1,0 +1,96 @@
+"""Writes a Jellyfin "Shows" library made of .strm files + NFO metadata + artwork.
+
+Layout:
+  <root>/<Show>/tvshow.nfo, poster.jpg, fanart.jpg
+  <root>/<Show>/Season 2026/2026-12-18 - Title [id].strm (+ .nfo, -thumb.jpg)
+"""
+import logging
+import re
+from datetime import datetime
+from pathlib import Path
+from xml.sax.saxutils import escape
+
+import httpx
+
+from . import config
+
+log = logging.getLogger("library")
+_BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
+
+
+def safe(name: str, maxlen: int = 120) -> str:
+    name = _BAD.sub("", name or "")
+    name = re.sub(r"\s+", " ", name).strip().rstrip(".")
+    return name[:maxlen].strip() or "Untitled"
+
+
+def _x(s) -> str:
+    return escape(str(s or ""))
+
+
+def fetch_image(url, dest: Path):
+    if not url or dest.exists():
+        return
+    try:
+        r = httpx.get(url, headers={"User-Agent": config.USER_AGENT}, timeout=30, follow_redirects=True)
+        r.raise_for_status()
+        dest.write_bytes(r.content)
+    except Exception as e:  # artwork is nice-to-have
+        log.warning("image %s failed: %s", url, e)
+
+
+def write_show(root: Path, show: str, *, plot="", poster_url=None, fanart_url=None,
+               studio="", uid_type="", uid="") -> Path:
+    d = root / safe(show)
+    d.mkdir(parents=True, exist_ok=True)
+    nfo = d / "tvshow.nfo"
+    if not nfo.exists():
+        nfo.write_text(
+            "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n<tvshow>\n"
+            f"  <title>{_x(show)}</title>\n  <plot>{_x(plot)}</plot>\n  <studio>{_x(studio)}</studio>\n"
+            f"  <genre>{_x(studio)}</genre>\n"
+            f"  <uniqueid type=\"{_x(uid_type)}\" default=\"true\">{_x(uid)}</uniqueid>\n</tvshow>\n",
+            encoding="utf-8")
+    fetch_image(poster_url, d / "poster.jpg")
+    fetch_image(fanart_url, d / "fanart.jpg")
+    return d
+
+
+def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: datetime,
+                  runtime_s, stream_url, thumb_url, studio) -> Path:
+    """Writes the .strm, its NFO (title + description shown in Jellyfin/Infuse) and thumbnail.
+    Episode numbers are placeholders until renumber() orders the season by date."""
+    sdir = show_dir / f"Season {published.year}"
+    if not sdir.exists():
+        sdir.mkdir(parents=True)
+        (sdir / "season.nfo").write_text(
+            "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n<season>\n"
+            f"  <title>{published.year}</title>\n  <seasonnumber>{published.year}</seasonnumber>\n</season>\n",
+            encoding="utf-8")
+    # date + time prefix keeps files in upload order, which renumber() relies on
+    base = f"{published:%Y-%m-%d_%H%M} - {safe(title, 100)} [{uid}]"
+    (sdir / f"{base}.strm").write_text(stream_url + "\n", encoding="utf-8")
+    runtime = f"  <runtime>{max(1, round(runtime_s / 60))}</runtime>\n" if runtime_s else ""
+    (sdir / f"{base}.nfo").write_text(
+        "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n<episodedetails>\n"
+        f"  <title>{_x(title)}</title>\n  <plot>{_x(plot)}</plot>\n"
+        f"  <aired>{published:%Y-%m-%d}</aired>\n  <premiered>{published:%Y-%m-%d}</premiered>\n"
+        f"  <season>{published.year}</season>\n  <episode>0</episode>\n{runtime}"
+        f"  <studio>{_x(studio)}</studio>\n"
+        f"  <uniqueid type=\"{_x(uid_type)}\" default=\"true\">{_x(uid)}</uniqueid>\n</episodedetails>\n",
+        encoding="utf-8")
+    fetch_image(thumb_url, sdir / f"{base}-thumb.jpg")
+    return sdir / f"{base}.strm"
+
+
+_EP = re.compile(r"<episode>\d+</episode>")
+
+
+def renumber(season_dir: Path):
+    """Numbers a season's episodes 1..N, oldest first (file names start with date+time)."""
+    nfos = sorted(p for p in season_dir.glob("*.nfo") if p.name != "season.nfo")
+    for i, p in enumerate(nfos, 1):
+        text = p.read_text(encoding="utf-8")
+        new = _EP.sub(f"<episode>{i}</episode>", text, count=1)
+        if new != text:
+            p.write_text(new, encoding="utf-8")

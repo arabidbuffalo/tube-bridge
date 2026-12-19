@@ -1,0 +1,63 @@
+import sqlite3
+import threading
+
+from . import config
+
+_lock = threading.Lock()
+_conn = None
+
+SCHEMA = """
+CREATE TABLE IF NOT EXISTS subs(
+    id INTEGER PRIMARY KEY,
+    url TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    channel_id TEXT,
+    description TEXT,
+    avatar TEXT,
+    banner TEXT,
+    added TEXT DEFAULT CURRENT_TIMESTAMP,
+    last_sync TEXT,
+    last_error TEXT
+);
+CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
+-- path = '' marks an item we permanently skipped (private, members-only, ...)
+CREATE TABLE IF NOT EXISTS items(
+    source TEXT NOT NULL,       -- 'yt' or 'fp'
+    item_id TEXT NOT NULL,      -- YouTube video id / Floatplane video attachment id
+    grp TEXT,                   -- yt: sub id, fp: show name
+    path TEXT,
+    published TEXT,
+    PRIMARY KEY(source, item_id)
+);
+"""
+
+
+def init():
+    global _conn
+    if _conn is None:
+        config.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        _conn = sqlite3.connect(str(config.CONFIG_DIR / "bridge.db"), check_same_thread=False)
+        _conn.row_factory = sqlite3.Row
+        _conn.executescript(SCHEMA)
+    return _conn
+
+
+def q(sql, args=()):
+    with _lock:
+        c = init()
+        cur = c.execute(sql, args)
+        rows = cur.fetchall()
+        c.commit()
+        return rows
+
+
+def get_setting(key):
+    rows = q("SELECT value FROM settings WHERE key=?", (key,))
+    if rows and rows[0]["value"] is not None:
+        return rows[0]["value"]
+    return ""
+
+
+def set_setting(key, value):
+    q("INSERT INTO settings(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+      (key, str(value)))

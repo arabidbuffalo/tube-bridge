@@ -1,0 +1,152 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#282a36">
+<title>tube-bridge</title>
+<link rel="icon" type="image/svg+xml" href="/static/logo.svg">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<style>
+  /* Dracula palette – https://draculatheme.com/contribute */
+  :root {
+    --bg:#282a36; --bg-dark:#21222c; --bg-darker:#191a21; --line:#44475a; --fg:#f8f8f2; --comment:#6272a4;
+    --cyan:#8be9fd; --green:#50fa7b; --orange:#ffb86c; --pink:#ff79c6; --purple:#bd93f9; --red:#ff5555; --yellow:#f1fa8c;
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width:760px; margin:0 auto; padding:28px 16px 60px; }
+  header { display:flex; align-items:center; gap:14px; margin-bottom:24px; }
+  header img { width:52px; height:52px; }
+  h1 { font-size:24px; margin:0; font-weight:700; }
+  h1 span { color:var(--pink); }
+  .tag { color:var(--comment); font-size:13px; margin:2px 0 0; word-break:break-all; }
+  h2 { font-size:13px; text-transform:uppercase; letter-spacing:.08em; color:var(--purple); margin:0 0 12px; }
+  section { background:var(--bg-dark); border:1px solid var(--line); border-radius:12px; padding:16px; margin-bottom:16px; }
+  form, .row { display:flex; gap:8px; align-items:center; }
+  input { flex:1; min-width:0; background:var(--bg-darker); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:10px 12px; font:inherit; }
+  input::placeholder { color:var(--comment); }
+  input:focus { outline:none; border-color:var(--purple); }
+  button { background:var(--purple); color:var(--bg-darker); border:0; border-radius:8px; padding:10px 16px; font:inherit; font-weight:700; cursor:pointer; white-space:nowrap; }
+  button:hover { background:var(--pink); }
+  button.ghost { background:transparent; color:var(--comment); border:1px solid var(--line); font-weight:500; }
+  button.ghost:hover { color:var(--red); border-color:var(--red); }
+  button:disabled { opacity:.5; cursor:default; }
+  ul { list-style:none; margin:12px 0 0; padding:0; }
+  li { display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line); }
+  li img { width:38px; height:38px; border-radius:50%; object-fit:cover; background:var(--line); flex:none; }
+  li .meta { flex:1; min-width:0; }
+  li .name { font-weight:600; }
+  .small { color:var(--comment); font-size:12px; overflow:hidden; text-overflow:ellipsis; }
+  .err { color:var(--red); font-size:13px; margin-top:8px; }
+  .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:middle; }
+  .status { display:flex; flex-direction:column; gap:6px; font-size:14px; }
+  code { background:var(--bg-darker); color:var(--orange); padding:1px 6px; border-radius:4px; font-size:13px; }
+  pre { background:var(--bg-darker); color:var(--green); border:1px solid var(--line); border-radius:8px; padding:10px; max-height:260px; overflow:auto; font:12px/1.5 ui-monospace, Menlo, monospace; margin:12px 0 0; white-space:pre-wrap; }
+  .pill { display:inline-block; background:var(--bg-darker); border:1px solid var(--line); color:var(--cyan); border-radius:999px; padding:2px 10px; font-size:12px; margin:0 6px 6px 0; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="/static/logo.svg" alt="">
+    <div>
+      <h1>tube<span>-</span>bridge</h1>
+      <p class="tag" id="pub"></p>
+    </div>
+  </header>
+
+  <section>
+    <h2>YouTube subscriptions</h2>
+    <form id="addForm">
+      <input id="ytUrl" placeholder="@handle, channel URL or playlist URL" autocomplete="off" autocapitalize="off">
+      <button id="addBtn">Add</button>
+    </form>
+    <div class="err" id="addErr"></div>
+    <ul id="subs"></ul>
+  </section>
+
+  <section>
+    <h2>Floatplane</h2>
+    <div class="status" id="fpStatus"></div>
+    <ul id="fpShows"></ul>
+  </section>
+
+  <section>
+    <h2>Status</h2>
+    <div id="settings"></div>
+    <div class="row" style="margin-top:8px">
+      <button id="syncBtn">Sync now</button>
+      <span id="syncInfo" class="small"></span>
+    </div>
+    <pre id="log"></pre>
+  </section>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const dot = color => `<span class="dot" style="background:var(--${color})"></span>`;
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  const data = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(data.detail || r.statusText);
+  return data;
+}
+
+async function load() {
+  const s = await api("/api/state");
+  $("pub").textContent = `Streaming from ${s.public_url}`;
+
+  $("subs").innerHTML = s.subs.map(x => `
+    <li>
+      <img src="${esc(x.avatar || "/static/logo.svg")}" alt="">
+      <div class="meta">
+        <div class="name">${esc(x.name)}</div>
+        <div class="small">${x.count} videos · ${x.last_sync ? "synced " + esc(x.last_sync.replace("T", " ")) : "waiting for first sync"}</div>
+        ${x.last_error ? `<div class="small" style="color:var(--red)">${esc(x.last_error)}</div>` : ""}
+      </div>
+      <button class="ghost" data-id="${x.id}" data-name="${esc(x.name)}">Remove</button>
+    </li>`).join("") || `<li class="small">No channels yet. Add one above.</li>`;
+
+  const f = s.floatplane;
+  $("fpStatus").innerHTML = !f.configured
+    ? `<div>${dot("comment")}Not configured: set <code>FLOATPLANE_SAILS_SID</code> in <code>.env</code></div>`
+    : f.error
+      ? `<div>${dot("red")}${esc(f.error)}</div>`
+      : `<div>${dot("green")}${f.user ? "Connected as " + esc(f.user) : "Configured, checking on next sync"}</div>`;
+  $("fpShows").innerHTML = f.shows.map(x => `<li><div class="meta"><div class="name">${esc(x.name)}</div><div class="small">${x.count} videos</div></div></li>`).join("");
+
+  const st = s.settings;
+  $("settings").innerHTML =
+    `<span class="pill">Max ${st.max_height}p</span><span class="pill">${st.backfill} videos / channel</span>` +
+    `<span class="pill">Every ${st.interval} min</span>` +
+    `<span class="pill">YouTube cookies: ${s.youtube_cookies || "off"}</span>` +
+    `<span class="pill">Jellyfin refresh: ${s.jellyfin ? "on" : "off"}</span>`;
+
+  $("syncBtn").disabled = s.sync.running;
+  $("syncInfo").textContent = s.sync.running ? "Syncing…" : (s.sync.last_run ? "Last run " + s.sync.last_run.replace("T", " ") : "");
+  const logEl = $("log"); const atBottom = logEl.scrollTop + logEl.clientHeight >= logEl.scrollHeight - 5;
+  logEl.textContent = s.sync.log.join("\n") || "Nothing yet.";
+  if (atBottom) logEl.scrollTop = logEl.scrollHeight;
+}
+
+$("addForm").onsubmit = async e => {
+  e.preventDefault(); $("addErr").textContent = ""; $("addBtn").disabled = true; $("addBtn").textContent = "Adding…";
+  try { await api("/api/subs", { method: "POST", body: JSON.stringify({ url: $("ytUrl").value }) }); $("ytUrl").value = ""; }
+  catch (err) { $("addErr").textContent = err.message; }
+  $("addBtn").disabled = false; $("addBtn").textContent = "Add"; load();
+};
+
+$("subs").onclick = async e => {
+  const b = e.target.closest("button[data-id]");
+  if (!b || !confirm(`Remove ${b.dataset.name}? Its videos will disappear from Jellyfin.`)) return;
+  await api(`/api/subs/${b.dataset.id}`, { method: "DELETE" }); load();
+};
+
+$("syncBtn").onclick = async () => { await api("/api/sync", { method: "POST" }); load(); };
+
+load(); setInterval(load, 4000);
+</script>
+</body>
+</html>

@@ -1,0 +1,72 @@
+"""All configuration comes from environment variables (see .env.example)."""
+import logging
+import os
+from pathlib import Path
+
+log = logging.getLogger("config")
+
+
+def _env(name, default=""):
+    return os.environ.get(name, default).strip().strip("'\"")
+
+
+# The address Infuse / Jellyfin use to reach this container. Must be reachable
+# from your Apple TV (use your server's LAN IP, not a Docker hostname).
+PUBLIC_URL = _env("PUBLIC_URL", "http://localhost:8484").rstrip("/")
+
+LIBRARY_DIR = Path(_env("LIBRARY_DIR", "/library"))
+CONFIG_DIR = Path(_env("CONFIG_DIR", "/config"))
+SYNC_INTERVAL_MINUTES = int(_env("SYNC_INTERVAL_MINUTES", "60"))
+STREAM_CACHE_SECONDS = int(_env("STREAM_CACHE_SECONDS", "3600"))
+MAX_HEIGHT = int(_env("MAX_HEIGHT", "1080"))
+BACKFILL = int(_env("BACKFILL", "25"))
+
+JELLYFIN_URL = _env("JELLYFIN_URL").rstrip("/")
+JELLYFIN_API_KEY = _env("JELLYFIN_API_KEY")
+
+# --- Floatplane: value of the `sails.sid` cookie from a logged-in browser
+FLOATPLANE_SAILS_SID = _env("FLOATPLANE_SAILS_SID")
+if FLOATPLANE_SAILS_SID.startswith("sails.sid="):
+    FLOATPLANE_SAILS_SID = FLOATPLANE_SAILS_SID.split("=", 1)[1]
+FLOATPLANE_SAILS_SID = FLOATPLANE_SAILS_SID.rstrip(";")
+
+# --- YouTube (optional): either a cookie header string or a Netscape cookies.txt path
+YOUTUBE_COOKIES = _env("YOUTUBE_COOKIES")
+YOUTUBE_COOKIES_FILE = _env("YOUTUBE_COOKIES_FILE")
+
+USER_AGENT = "tube-bridge/1.0"
+
+
+def youtube_cookiefile():
+    """Returns a cookies.txt path for yt-dlp, or None."""
+    if YOUTUBE_COOKIES_FILE:
+        p = Path(YOUTUBE_COOKIES_FILE)
+        if p.exists():
+            return p
+        log.warning("YOUTUBE_COOKIES_FILE %s does not exist", p)
+    if YOUTUBE_COOKIES:
+        p = CONFIG_DIR / ".youtube_cookies.txt"
+        if not p.exists():
+            CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+            lines = ["# Netscape HTTP Cookie File"]
+            for part in YOUTUBE_COOKIES.split(";"):
+                if "=" in part:
+                    name, value = part.strip().split("=", 1)
+                    lines.append("\t".join([".youtube.com", "TRUE", "/", "TRUE", "2147483647", name, value]))
+            p.write_text("\n".join(lines) + "\n")
+            p.chmod(0o600)
+        return p
+    return None
+
+
+def youtube_cookie_mode():
+    if YOUTUBE_COOKIES_FILE and Path(YOUTUBE_COOKIES_FILE).exists():
+        return "file"
+    if YOUTUBE_COOKIES:
+        return "env"
+    return ""
+
+
+def reset_generated_cookies():
+    """Rebuild the cookie file from the env on each start so .env edits take effect."""
+    (CONFIG_DIR / ".youtube_cookies.txt").unlink(missing_ok=True)

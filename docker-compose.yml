@@ -1,0 +1,25 @@
+services:
+  tube-bridge:
+    build: .
+    image: tube-bridge:latest
+    container_name: tube-bridge
+    env_file: .env
+    ports:
+      - "8484:8484"
+    volumes:
+      - ./config:/config          # database (+ optional youtube_cookies.txt)
+      - ./library:/library        # .strm library – mount this into Jellyfin too
+    restart: unless-stopped
+
+  # If you don't already run Jellyfin, uncomment this. If you do, just add the
+  # ./library volume to your existing Jellyfin container.
+  # jellyfin:
+  #   image: jellyfin/jellyfin:latest
+  #   container_name: jellyfin
+  #   ports:
+  #     - "8096:8096"
+  #   volumes:
+  #     - ./jellyfin-config:/config
+  #     - ./jellyfin-cache:/cache
+  #     - ./library:/media/tube-bridge:ro
+  #   restart: unless-stopped
