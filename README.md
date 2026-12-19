@@ -1,19 +1,49 @@
-<p align="center"><img src="app/static/logo.png" width="128" alt="tube-bridge logo"></p>
+<p align="center">
+  <img src="docs/images/banner.png" alt="tube-bridge: YouTube and Floatplane in Jellyfin, streamed, never downloaded" width="100%">
+</p>
 
-# tube-bridge
+**tube-bridge** is a small Docker app that shows your YouTube subscriptions and your Floatplane creators as **Jellyfin TV libraries**, without downloading a single video.
 
-tube-bridge shows your YouTube subscriptions and your Floatplane creators as Jellyfin TV libraries. **Nothing is downloaded.** Each video is a small `.strm` file that points back to tube-bridge. When you press play in Infuse, tube-bridge gets a fresh stream link and hands it over.
+Each video becomes a tiny `.strm` file plus metadata (title, description, air date, thumbnail). When you press play in Infuse or any Jellyfin client, tube-bridge gets a fresh stream link right then and passes it through, so videos take up no disk space.
 
-```
-Infuse (Apple TV) ──► Jellyfin ──► .strm ──► http://<server>:8484/play/yt/<id>
-                                                   │ resolves a fresh link on demand
-                                                   ▼
-                                     YouTube HLS / Floatplane HLS
-```
+## Features
+
+- 📺 **Channels as TV shows.** Each YouTube channel or Floatplane channel is a show, each year is a season, and episodes are numbered in upload order.
+- 📝 **Real metadata.** Titles, full video descriptions, air dates, runtimes, thumbnails, channel posters and banners, all from NFO files. No Jellyfin plugin is needed.
+- ⚡ **Streams on demand.** Nothing is downloaded. Links are resolved when you press play and cached for an hour.
+- ✂️ **SponsorBlock built in.** Sponsor segments are cut out of YouTube streams before they reach your player, so they work in Infuse with no skip button. Lookups are privacy-preserving.
+- 🛩️ **Floatplane support.** Every creator you subscribe to is added automatically, using your login cookie.
+- 🔄 **Hands-off.** It checks for new videos on a schedule, can tell Jellyfin to rescan right away, and updates yt-dlp every night.
+- 🧛 **Simple web UI** in the Dracula theme for adding and removing YouTube channels.
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="68%"><img src="docs/images/web-ui.png" alt="tube-bridge web UI on desktop"></td>
+    <td width="32%"><img src="docs/images/web-ui-mobile.png" alt="tube-bridge web UI on a phone"></td>
+  </tr>
+  <tr>
+    <td align="center"><sub>Web UI: subscriptions, Floatplane status, settings and the sync log</sub></td>
+    <td align="center"><sub>Works on your phone too</sub></td>
+  </tr>
+</table>
+
+<sub>Channel names in the screenshots are examples.</sub>
+
+## How it works
+
+<p align="center"><img src="docs/images/flow.png" alt="Infuse plays from Jellyfin, Jellyfin reads .strm files, tube-bridge resolves streams from YouTube and Floatplane" width="100%"></p>
+
+1. **Sync:** on a schedule (hourly by default), tube-bridge checks your channels and writes a `.strm` file, an `.nfo` metadata file and a thumbnail for each new video.
+2. **Browse:** Jellyfin scans that folder like any other TV library. Infuse shows the shows, seasons, thumbnails and descriptions.
+3. **Play:** the `.strm` file points to `http://<server>:8484/play/…`. tube-bridge resolves a fresh stream link, removes any SponsorBlock segments, and hands the stream to the player.
 
 ## Quick start
 
 ```bash
+git clone https://github.com/arabidbuffalo/tube-bridge.git
+cd tube-bridge
 cp .env.example .env     # then edit .env
 docker compose up -d --build
 ```
@@ -74,7 +104,7 @@ Episodes are numbered 1, 2, 3… in upload order within each year.
 2. In the share's settings, enable the option to use the **server's library and metadata** ("Library Mode", or similar wording depending on your Infuse version). Infuse then shows Jellyfin's titles, thumbnails and **video descriptions**, instead of trying to match YouTube videos against TMDB.
 3. If you added the libraries before changing this setting, refresh the library in Infuse.
 
-## How playback works
+## Playback details
 
 - **YouTube:** tube-bridge prefers YouTube's combined HLS stream, which is seekable and plays natively in Infuse. If no HLS stream is offered, it combines H.264 video and AAC audio on the fly with ffmpeg. This fallback plays fine but has limited seeking.
 - **Floatplane:** tube-bridge requests the HLS stream from Floatplane's delivery API at your `MAX_HEIGHT`.
@@ -90,4 +120,21 @@ Episodes are numbered 1, 2, 3… in upload order within each year.
 - **Video won't play away from home:** `PUBLIC_URL` is a LAN address. Use something you can reach remotely, such as Tailscale.
 - The web UI log shows each sync. For full detail, run `docker logs tube-bridge`.
 
-This tool is for personal use with accounts you already have. Don't expose it to the internet without authentication in front of it.
+## Project layout
+
+```
+app/
+  main.py          web UI, API and the /play endpoints
+  sync.py          scheduled sync: writes .strm, .nfo and artwork
+  youtube.py       channel listing and stream resolution (yt-dlp)
+  floatplane.py    Floatplane API client
+  sponsorblock.py  segment lookup and playlist cutting
+  library.py       Jellyfin folder layout and NFO writer
+  updater.py       nightly yt-dlp update
+  static/          web UI and logo
+docs/images/       README images
+```
+
+## Disclaimer
+
+tube-bridge is for personal use with accounts you already have, and it isn't affiliated with YouTube, Floatplane, Jellyfin, SponsorBlock or Infuse. Don't expose it to the internet without authentication in front of it.
