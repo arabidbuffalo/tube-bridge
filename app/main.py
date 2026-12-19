@@ -59,6 +59,24 @@ STATIC = Path(__file__).parent / "static"
 app.mount("/static", StaticFiles(directory=STATIC), name="static")
 # Browser players (Jellyfin's web client uses hls.js) fetch our playlists and chunks
 # from the Jellyfin page's origin, which browsers only allow with CORS headers.
+_trace_file = None
+
+
+def _trace_log():
+    """With LOG_RELAY on, everything tube-bridge logs also goes to /config/trace.log
+    (reachable over your file share), restarted fresh on each container start."""
+    global _trace_file
+    if _trace_file is None and config.LOG_RELAY:
+        config.CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        _trace_file = logging.FileHandler(config.CONFIG_DIR / "trace.log", mode="w", encoding="utf-8")
+        _trace_file.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(name)s: %(message)s"))
+        logging.getLogger().addHandler(_trace_file)
+        logging.getLogger("uvicorn.access").addHandler(_trace_file)
+
+
+_trace_log()
+
+
 @app.middleware("http")
 async def _trace(request: Request, call_next):
     if not config.LOG_RELAY or not request.url.path.startswith(("/play", "/seg", "/hls", "/dash")):
