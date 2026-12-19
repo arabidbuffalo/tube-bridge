@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import config, dash, db, library, proxy, sponsorblock, sync, updater
+from . import config, dash, db, debug, library, proxy, sponsorblock, sync, updater
 from . import floatplane as fp
 from . import youtube as yt
 
@@ -253,8 +253,7 @@ def _serve(key, resolver, request: Request):
                 raise HTTPException(502, f"Upstream playlist failed: {e}")
             if request.method == "GET":
                 log.info("play %s: %s, playlist sent", key[1], r.get("desc", "HLS"))
-            return Response(text if request.method == "GET" else b"",
-                            media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+            return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
         if r["kind"] == "dash":
             try:  # make sure both files can be indexed before handing out the playlist
                 dash.index(r["video"]["url"], proxy.clean_headers(r["video"].get("headers")))
@@ -269,8 +268,7 @@ def _serve(key, resolver, request: Request):
             if request.method == "GET":
                 log.info("play %s: %s (YouTube DASH as HLS), playlist sent", key[1], r.get("desc"))
             text = dash.master_playlist(r["video"], r["audio"], r.get("headers") or {}, r.get("skip"))
-            return Response(text if request.method == "GET" else b"",
-                            media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+            return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
         if r["kind"] == "direct":
             log.info("play %s: %s", key[1], r.get("desc"))
             return RedirectResponse(r["url"], status_code=302)
@@ -334,7 +332,7 @@ def relay_playlist(p: str, s: str, request: Request, name: str = ""):
         log.warning("sub-playlist fetch failed: %s", e)
         raise HTTPException(502, f"Upstream playlist failed: {e}")
     text = _cut(_rewrite(r.text, str(r.url), d.get("h") or {}, d.get("k"), d.get("a")), d.get("k"), "sub-playlist")
-    return Response(text if request.method == "GET" else b"",
+    return Response(text,
                     media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 
 
@@ -348,8 +346,22 @@ def relay_dash(p: str, s: str, request: Request, name: str = ""):
         log.warning("building playlist from YouTube's index failed: %s", e)
         raise HTTPException(502, f"Could not read stream index: {e}")
     text = _cut(text, d.get("k"), "stream")
-    return Response(text if request.method == "GET" else b"",
+    return Response(text,
                     media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+
+
+@app.get("/debug/yt/{vid}")
+def debug_youtube(vid: str):
+    if not re.fullmatch(r"[\w-]{11}", vid):
+        raise HTTPException(400, "bad id")
+    return Response(debug.youtube_report(vid), media_type="text/plain; charset=utf-8")
+
+
+@app.get("/debug/fp/{vid}")
+def debug_floatplane(vid: str):
+    if not re.fullmatch(r"[\w-]{4,64}", vid):
+        raise HTTPException(400, "bad id")
+    return Response(debug.floatplane_report(vid), media_type="text/plain; charset=utf-8")
 
 
 @app.get("/health")

@@ -46,9 +46,14 @@ def _key():
     return _SECRET
 
 
+_DROP_HEADERS = ("cookie", "host", "range", "content-length", "content-type", "connection", "accept-encoding")
+
+
 def clean_headers(headers) -> dict:
+    """The headers yt-dlp says to use for a format (User-Agent, Accept, Sec-Fetch-Mode, ...),
+    minus anything that must not be forwarded."""
     h = {"User-Agent": config.USER_AGENT}
-    h.update({k: v for k, v in (headers or {}).items() if k.lower() in _ALLOWED_HEADERS})
+    h.update({k: v for k, v in (headers or {}).items() if k.lower() not in _DROP_HEADERS})
     return h
 
 
