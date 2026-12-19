@@ -13,6 +13,8 @@ import json
 import logging
 import os
 import re
+import threading
+import time
 from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
@@ -101,6 +103,33 @@ def _ext(url: str, default: str) -> str:
     return ext if ext in SEGMENT_EXTS else default
 
 
+# Relay links are short ids that point at instructions kept in memory (not encoded into
+# the URL), so playlists stay close to their original size — big playlists upset players.
+_LINK_TTL = 12 * 3600
+_links: dict = {}
+_links_lock = threading.Lock()
+
+
+def _register(data: dict) -> str:
+    raw = json.dumps(data, separators=(",", ":"), sort_keys=True).encode()
+    lid = hmac.new(_key(), raw, hashlib.sha256).hexdigest()[:24]
+    now = time.time()
+    with _links_lock:
+        _links[lid] = (now + _LINK_TTL, data)
+        if len(_links) > 200_000:
+            for k in [k for k, (exp, _) in _links.items() if exp < now]:
+                del _links[k]
+    return lid
+
+
+def lookup(lid: str) -> dict:
+    with _links_lock:
+        hit = _links.get(lid)
+    if not hit or hit[0] < time.time():
+        raise HTTPException(404, "link expired – restart playback")
+    return hit[1]
+
+
 def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None) -> str:
     """Public URL that relays `url`: route 'hls' (sub-playlist), 'seg' (media bytes) or 'dash'
     (fragmented MP4 turned into an HLS playlist). `skip` carries SponsorBlock ranges along."""
@@ -112,12 +141,10 @@ def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None) ->
     route = route or ("hls" if is_playlist(url) else "seg")
     if route == "dash" and ext:
         data["x"] = ext
-    payload, sig = _encode(data)
-    if route == "seg":
-        name = "seg." + (ext or _ext(url, "ts"))
-    else:
-        name = "index.m3u8"
-    return f"{config.PUBLIC_URL}/{route}/{sig}/{payload}/{name}"
+    lid = _register(data)
+    # ffmpeg >= 7.1 checks that segment URLs end in an extension matching their format
+    name = "seg." + (ext or _ext(url, "ts")) if route == "seg" else "index.m3u8"
+    return f"{config.PUBLIC_URL}/{route}/{lid}/{name}"
 
 
 def decode(payload: str, sig: str) -> dict:
@@ -138,7 +165,10 @@ _PASS = ("content-type", "content-length", "content-range", "accept-ranges", "co
 
 
 async def relay_segment(payload: str, sig: str, request: Request):
-    d = _decode(payload, sig)
+    return await relay(_decode(payload, sig), request)
+
+
+async def relay(d: dict, request: Request):
     headers = upstream_headers(d)
     rng = request.headers.get("range")
     if rng:

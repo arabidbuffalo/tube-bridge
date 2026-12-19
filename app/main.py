@@ -142,16 +142,22 @@ _cache: dict = {}
 _cache_lock = threading.Lock()
 
 
+_key_locks: dict = {}
+
+
 def _cached(key, fn, refresh=False):
-    now = time.time()
     with _cache_lock:
-        hit = _cache.get(key)
-        if hit and hit[0] > now and not refresh:
-            return hit[1]
-    val = fn()
-    with _cache_lock:
-        _cache[key] = (now + config.STREAM_CACHE_SECONDS, val)
-    return val
+        lock = _key_locks.setdefault(key, threading.Lock())
+    with lock:  # players often ask several times at once; resolve each video only once
+        now = time.time()
+        with _cache_lock:
+            hit = _cache.get(key)
+            if hit and hit[0] > now and not refresh:
+                return hit[1]
+        val = fn()
+        with _cache_lock:
+            _cache[key] = (time.time() + config.STREAM_CACHE_SECONDS, val)
+        return val
 
 
 _URI_ATTR = re.compile(r'URI="([^"]+)"')
@@ -290,6 +296,11 @@ def play_youtube(vid: str, request: Request):
         r = yt.resolve_stream(vid, max_h)
         if r["kind"] in ("hls", "dash"):
             r["skip"] = sponsorblock.skip_ranges(vid)
+        # YouTube's links only start working after the pre-roll ad time; yt-dlp waits too
+        wait = (r.get("available_at") or 0) - time.time()
+        if wait > 0:
+            log.info("play %s: YouTube requires a %.0fs wait before the stream is available", vid, wait)
+            time.sleep(min(wait + 0.5, 90))
         return r
 
     return _serve(("yt", vid), resolve, request)
@@ -321,10 +332,23 @@ async def relay_segment_path(s: str, p: str, name: str, request: Request):
     return await proxy.relay_segment(p, s, request)
 
 
+@app.api_route("/seg/{lid}/{name}", methods=["GET", "HEAD"])
+async def relay_segment_id(lid: str, name: str, request: Request):
+    return await proxy.relay(proxy.lookup(lid), request)
+
+
+@app.api_route("/hls/{lid}/{name}", methods=["GET", "HEAD"])
+def relay_playlist_id(lid: str, name: str, request: Request):
+    return _relay_playlist(proxy.lookup(lid), request)
+
+
 @app.api_route("/hls/{s}/{p}/{name}", methods=["GET", "HEAD"])
 @app.api_route("/hls", methods=["GET", "HEAD"])
 def relay_playlist(p: str, s: str, request: Request, name: str = ""):
-    d = proxy.decode(p, s)
+    return _relay_playlist(proxy.decode(p, s), request)
+
+
+def _relay_playlist(d: dict, request: Request):
     try:
         r = httpx.get(d["u"], headers=proxy.upstream_headers(d), timeout=20, follow_redirects=True)
         r.raise_for_status()
@@ -336,10 +360,18 @@ def relay_playlist(p: str, s: str, request: Request, name: str = ""):
                     media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 
 
+@app.api_route("/dash/{lid}/{name}", methods=["GET", "HEAD"])
+def relay_dash_id(lid: str, name: str, request: Request):
+    return _relay_dash(proxy.lookup(lid), request)
+
+
 @app.api_route("/dash/{s}/{p}/{name}", methods=["GET", "HEAD"])
 @app.api_route("/dash", methods=["GET", "HEAD"])
 def relay_dash(p: str, s: str, request: Request, name: str = ""):
-    d = proxy.decode(p, s)
+    return _relay_dash(proxy.decode(p, s), request)
+
+
+def _relay_dash(d: dict, request: Request):
     try:
         text = dash.media_playlist(d["u"], d.get("h") or {}, d.get("x") or "mp4")
     except Exception as e:

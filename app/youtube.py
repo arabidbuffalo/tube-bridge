@@ -153,4 +153,8 @@ def pick_stream(info: dict, max_h: int) -> dict:
 
 
 def resolve_stream(vid: str, max_h: int) -> dict:
-    return pick_stream(video_info(vid), max_h)
+    info = video_info(vid)
+    r = pick_stream(info, max_h)
+    # latest time any format becomes usable (YouTube makes links wait out the pre-roll ad)
+    r["available_at"] = max((f.get("available_at") or 0) for f in (info.get("formats") or [{}]))
+    return r

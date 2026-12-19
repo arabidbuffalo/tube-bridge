@@ -79,6 +79,12 @@ def youtube_report(vid: str) -> str:
     except Exception as e:
         return "\n".join(out + [f"no playable format: {e}"])
     out.append(f"chosen: {r['kind']} – {r.get('desc')}")
+    import time as _t
+    avail = max((f.get("available_at") or 0) for f in fmts) if fmts else 0
+    wait = avail - _t.time()
+    out.append(f"YouTube wait before links work: {max(0, wait):.0f}s" + (" – waiting…" if wait > 0 else ""))
+    if wait > 0:
+        _t.sleep(min(wait + 0.5, 90))
 
     if r["kind"] == "hls":
         out.append(f"  playlist {_short(r['url'])}")
