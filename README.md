@@ -61,6 +61,7 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 | `BACKFILL` | How many of the newest videos to add per channel (default `25`). |
 | `SYNC_INTERVAL_MINUTES` | How often to check for new videos (default `60`). |
 | `SPONSORBLOCK_CATEGORIES` | SponsorBlock categories to cut from YouTube videos (default `sponsor,selfpromo,interaction`). Empty = off. |
+| `PROXY_SEGMENTS` | Relay video chunks through tube-bridge (default `true`). Needed for YouTube, whose servers reject Jellyfin's player otherwise. |
 | `YTDLP_UPDATE_TIME` | Daily yt-dlp update time, 24h in your `TZ` (default `00:00`). Leave empty to disable. |
 | `JELLYFIN_URL`, `JELLYFIN_API_KEY` | Optional. tube-bridge asks Jellyfin to rescan as soon as new videos arrive. |
 
@@ -108,7 +109,7 @@ Episodes are numbered 1, 2, 3… in upload order within each year.
 
 - **YouTube:** tube-bridge prefers YouTube's combined HLS stream, which is seekable and plays natively in Infuse. If no HLS stream is offered, it combines H.264 video and AAC audio on the fly with ffmpeg. This fallback plays fine but has limited seeking.
 - **Floatplane:** tube-bridge requests the HLS stream from Floatplane's delivery API at your `MAX_HEIGHT`.
-- tube-bridge serves the playlists itself and rewrites every segment link to a full URL. This works whether Infuse plays the URL directly or Jellyfin proxies it.
+- tube-bridge serves the playlists itself and relays every video chunk, fetching each one with the same headers yt-dlp used. YouTube's servers reject chunk requests from other players, so this is what lets Jellyfin and Infuse play the stream. Relay links are signed, so tube-bridge can't be used as an open proxy.
 - **SponsorBlock:** when you press play, tube-bridge looks up the video's SponsorBlock segments and removes those parts from the stream. Infuse never sees them, so no skip button or plugin is needed. Cuts are accurate to a few seconds, because streams come in short chunks. The lookup is private: only a 4-character hash prefix is sent, never the video ID. SponsorBlock applies to YouTube only. It doesn't cover Floatplane, and it doesn't apply in the rare cases where YouTube offers no HLS stream.
 - Resolved links are cached for an hour. When a link expires, tube-bridge resolves it again.
 

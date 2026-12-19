@@ -12,7 +12,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY app ./app
 
-ENV PYTHONUNBUFFERED=1 LIBRARY_DIR=/library CONFIG_DIR=/config UPDATE_YTDLP=1
+ENV PIP_ROOT_USER_ACTION=ignore PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONUNBUFFERED=1 LIBRARY_DIR=/library CONFIG_DIR=/config UPDATE_YTDLP=1
 EXPOSE 8484
 VOLUME ["/config", "/library"]
 

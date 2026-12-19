@@ -40,6 +40,9 @@ YOUTUBE_COOKIES_FILE = _env("YOUTUBE_COOKIES_FILE")
 
 USER_AGENT = "tube-bridge/1.0"
 
+# Relay video chunks through tube-bridge (fixes CDNs that reject Jellyfin/Infuse).
+PROXY_SEGMENTS = _env("PROXY_SEGMENTS", "true").lower() not in ("0", "false", "no", "off")
+
 # SponsorBlock: categories to cut from YouTube videos. Empty = disabled.
 # Options: sponsor, selfpromo, interaction, intro, outro, preview, hook, filler, music_offtopic
 SPONSORBLOCK_CATEGORIES = [c.strip() for c in _env("SPONSORBLOCK_CATEGORIES", "sponsor,selfpromo,interaction").split(",") if c.strip()]
@@ -52,13 +55,19 @@ if YTDLP_UPDATE_TIME and not re.fullmatch(r"([01]?\d|2[0-3]):[0-5]\d", YTDLP_UPD
     YTDLP_UPDATE_TIME = "00:00"
 
 
+_warned_cookie = False
+
+
 def youtube_cookiefile():
     """Returns a cookies.txt path for yt-dlp, or None."""
     if YOUTUBE_COOKIES_FILE:
         p = Path(YOUTUBE_COOKIES_FILE)
         if p.exists():
             return p
-        log.warning("YOUTUBE_COOKIES_FILE %s does not exist", p)
+        global _warned_cookie
+        if not _warned_cookie:
+            log.warning("YOUTUBE_COOKIES_FILE %s does not exist – check the file name and folder", p)
+            _warned_cookie = True
     if YOUTUBE_COOKIES:
         p = CONFIG_DIR / ".youtube_cookies.txt"
         if not p.exists():

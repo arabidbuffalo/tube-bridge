@@ -67,6 +67,9 @@ class Client:
                 break
         return out[:limit]
 
+    def post(self, post_id: str) -> dict:
+        return self._get("/content/post", id=post_id)
+
     def stream_url(self, video_id: str, max_h: int) -> str:
         d = self._get("/delivery/info", scenario="onDemand", entityId=video_id)
         cands = []
@@ -85,6 +88,15 @@ class Client:
                 raise FloatplaneError("variant has no origin")
             url = origins[0].rstrip("/") + url
         return url
+
+
+def video_ids(post: dict) -> list[str]:
+    ids = []
+    for a in post.get("videoAttachments") or []:
+        i = a if isinstance(a, str) else (a or {}).get("id")
+        if i and i not in ids:
+            ids.append(i)
+    return ids
 
 
 def _height(v: dict) -> int:

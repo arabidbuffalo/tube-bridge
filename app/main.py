@@ -15,12 +15,23 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import config, db, library, sponsorblock, sync, updater
+from . import config, db, library, proxy, sponsorblock, sync, updater
 from . import floatplane as fp
 from . import youtube as yt
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 log = logging.getLogger("bridge")
+logging.getLogger("httpx").setLevel(logging.WARNING)  # one line per video chunk is too noisy
+
+
+class _QuietRelay(logging.Filter):
+    """Hide access-log lines for relayed chunks and the UI's status polling."""
+    def filter(self, record):
+        msg = record.getMessage()
+        return not any(x in msg for x in ('"GET /seg?', '"HEAD /seg?', '"GET /hls?', '"GET /api/state', '"GET /health'))
+
+
+logging.getLogger("uvicorn.access").addFilter(_QuietRelay())
 
 
 @asynccontextmanager
@@ -133,23 +144,30 @@ def _cached(key, fn, refresh=False):
 _URI_ATTR = re.compile(r'URI="([^"]+)"')
 
 
-def _playlist(url, headers=None, cookies=None, skip=None, label="") -> str:
-    """Fetch an HLS playlist and make every URI absolute, so it works whether Infuse
-    plays our URL directly or Jellyfin proxies it."""
-    h = {"User-Agent": config.USER_AGENT}
-    h.update({k: v for k, v in (headers or {}).items() if k.lower() in ("user-agent", "referer", "origin")})
-    r = httpx.get(url, headers=h, cookies=cookies, timeout=20, follow_redirects=True)
-    r.raise_for_status()
-    base, out = str(r.url), []
-    for line in r.text.splitlines():
+def _rewrite(text: str, base: str, headers: dict) -> str:
+    """Make every URI absolute and, when PROXY_SEGMENTS is on, route it back through us."""
+    def fix(uri):
+        absolute = urljoin(base, uri)
+        return proxy.link(absolute, headers) if config.PROXY_SEGMENTS else absolute
+
+    out = []
+    for line in text.splitlines():
         s = line.strip()
         if s and not s.startswith("#"):
-            out.append(urljoin(base, s))
+            out.append(fix(s))
         elif s.startswith("#") and 'URI="' in s:
-            out.append(_URI_ATTR.sub(lambda m: f'URI="{urljoin(base, m.group(1))}"', s))
+            out.append(_URI_ATTR.sub(lambda m: f'URI="{fix(m.group(1))}"', s))
         else:
             out.append(line)
-    text = "\n".join(out) + "\n"
+    return "\n".join(out) + "\n"
+
+
+def _playlist(url, headers=None, cookies=None, skip=None, label="") -> str:
+    """Fetch an HLS playlist, rewrite its URIs, and cut SponsorBlock segments."""
+    h = proxy.clean_headers(headers)
+    r = httpx.get(url, headers=h, cookies=cookies, timeout=20, follow_redirects=True)
+    r.raise_for_status()
+    text = _rewrite(r.text, str(r.url), h)
     if skip:
         text, removed = sponsorblock.cut_playlist(text, skip)
         if removed:
@@ -185,6 +203,9 @@ def _serve(key, resolver, request: Request):
                 if attempt == 0:
                     continue  # link probably expired, resolve again
                 raise HTTPException(502, f"Upstream playlist failed: {e}")
+            if request.method == "GET":
+                log.info("play %s: HLS playlist sent (%s)", key[1],
+                         "chunks relayed" if config.PROXY_SEGMENTS else "direct chunks")
             return Response(text if request.method == "GET" else b"",
                             media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
         if r["kind"] == "direct":
@@ -224,6 +245,24 @@ def play_floatplane(vid: str, request: Request):
         return {"kind": "hls", "url": fp.Client(sid).stream_url(vid, max_h), "cookies": {"sails.sid": sid}}
 
     return _serve(("fp", vid), resolve, request)
+
+
+@app.api_route("/seg", methods=["GET", "HEAD"])
+async def relay_segment(p: str, s: str, request: Request):
+    return await proxy.relay_segment(p, s, request)
+
+
+@app.api_route("/hls", methods=["GET", "HEAD"])
+def relay_playlist(p: str, s: str, request: Request):
+    d = proxy.decode(p, s)
+    try:
+        r = httpx.get(d["u"], headers=d.get("h") or {}, timeout=20, follow_redirects=True)
+        r.raise_for_status()
+    except httpx.HTTPError as e:
+        raise HTTPException(502, f"Upstream playlist failed: {e}")
+    text = _rewrite(r.text, str(r.url), d.get("h") or {})
+    return Response(text if request.method == "GET" else b"",
+                    media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 
 
 @app.get("/health")

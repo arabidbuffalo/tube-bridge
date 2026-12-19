@@ -125,9 +125,18 @@ def sync_floatplane(touched: set) -> int:
     for cid in creators:
         try:
             creator = client.creator(cid)
+            creator_added = 0
             for post in client.video_posts(cid, backfill):
-                atts = [a if isinstance(a, str) else (a or {}).get("id") for a in post.get("videoAttachments") or []]
-                atts = [a for a in atts if a]
+                atts = fp.video_ids(post)
+                if not atts:
+                    # the post list doesn't always include attachment ids; the post itself does
+                    try:
+                        atts = fp.video_ids(client.post(post["id"]))
+                    except Exception as e:
+                        note(f"  Floatplane post {post.get('id')}: {e}")
+                    if not atts:
+                        log.info("Floatplane post %s has no video ids; keys: %s", post.get("id"), sorted(post))
+                        continue
                 for n, att in enumerate(atts, 1):
                     if att in known:
                         continue
@@ -150,7 +159,8 @@ def sync_floatplane(touched: set) -> int:
                          (att, show["name"], str(path), pub.isoformat()))
                     known.add(att)
                     added += 1
-            note(f"Floatplane {creator.get('title', cid)}: checked")
+                    creator_added += 1
+            note(f"Floatplane {creator.get('title', cid)}: {creator_added} new video(s)")
         except Exception as e:
             note(f"Floatplane creator {cid}: {e}")
     return added
@@ -160,8 +170,10 @@ def refresh_jellyfin():
     if not (config.JELLYFIN_URL and config.JELLYFIN_API_KEY):
         return
     try:
+        # Jellyfin 10.11+ only accepts the Authorization header; older versions also accept X-Emby-Token
         httpx.post(f"{config.JELLYFIN_URL}/Library/Refresh",
-                   headers={"X-Emby-Token": config.JELLYFIN_API_KEY}, timeout=15).raise_for_status()
+                   headers={"Authorization": f'MediaBrowser Token="{config.JELLYFIN_API_KEY}"',
+                            "X-Emby-Token": config.JELLYFIN_API_KEY}, timeout=15).raise_for_status()
         note("Asked Jellyfin to rescan libraries")
     except Exception as e:
         note(f"Jellyfin refresh failed: {e}")
