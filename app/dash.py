@@ -13,6 +13,7 @@ import threading
 import time
 
 import httpx
+from urllib.parse import urlparse
 
 from . import config, proxy
 
@@ -20,12 +21,42 @@ _cache: dict = {}
 _lock = threading.Lock()
 
 
+def range_url(url: str, start: int, end: int) -> str:
+    """YouTube's servers also take the byte range as a `range=` URL parameter (what yt-dlp
+    itself uses); some sessions refuse the Range header but accept this."""
+    sep = "&" if "?" in url else "?"
+    return f"{url}{sep}range={start}-{end}"
+
+
+def is_googlevideo(url: str) -> bool:
+    host = (urlparse(url).hostname or "").lower()
+    return host.endswith(".googlevideo.com")
+
+
 def _fetch(url, headers, start, end) -> bytes:
-    h = dict(headers or {})
-    h["Range"] = f"bytes={start}-{end}"
-    r = httpx.get(url, headers=h, timeout=20, follow_redirects=True)
-    r.raise_for_status()
-    return r.content
+    """Fetch bytes start..end. Tries a Range header, then (YouTube) the range= parameter.
+    Never reads more than asked, even if the server ignores the range."""
+    want = end - start + 1
+    attempts = [(url, {**(headers or {}), "Range": f"bytes={start}-{end}"})]
+    if is_googlevideo(url):
+        attempts.append((range_url(url, start, end), dict(headers or {})))
+    last = None
+    for u, h in attempts:
+        try:
+            with httpx.stream("GET", u, headers=h, timeout=20, follow_redirects=True) as r:
+                if r.status_code >= 400:
+                    last = f"HTTP {r.status_code}"
+                    continue
+                skip = start if (r.status_code == 200 and "range=" not in u) else 0
+                buf = bytearray()
+                for chunk in r.iter_bytes():
+                    buf += chunk
+                    if len(buf) >= skip + want:
+                        break
+                return bytes(buf[skip:skip + want])
+        except httpx.HTTPError as e:
+            last = str(e)
+    raise RuntimeError(f"couldn't read the start of the video file ({last})")
 
 
 def _boxes(data: bytes, pos: int = 0):

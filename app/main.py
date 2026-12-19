@@ -256,6 +256,16 @@ def _serve(key, resolver, request: Request):
             return Response(text if request.method == "GET" else b"",
                             media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
         if r["kind"] == "dash":
+            try:  # make sure both files can be indexed before handing out the playlist
+                dash.index(r["video"]["url"], proxy.clean_headers(r["video"].get("headers")))
+                dash.index(r["audio"]["url"], proxy.clean_headers(r["audio"].get("headers")))
+            except Exception as e:
+                log.warning("play %s: reading YouTube's chunk index failed (%s); using ffmpeg remux instead", key[1], e)
+                r = {"kind": "mux", "video": r["video"]["url"], "audio": r["audio"]["url"],
+                     "headers": r["video"].get("headers") or {}, "desc": "ffmpeg remux (fallback)"}
+                with _cache_lock:
+                    _cache[key] = (time.time() + config.STREAM_CACHE_SECONDS, r)
+        if r["kind"] == "dash":
             if request.method == "GET":
                 log.info("play %s: %s (YouTube DASH as HLS), playlist sent", key[1], r.get("desc"))
             text = dash.master_playlist(r["video"], r["audio"], r.get("headers") or {}, r.get("skip"))

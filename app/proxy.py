@@ -12,7 +12,8 @@ import hmac
 import json
 import logging
 import os
-from urllib.parse import urlencode, urlparse
+import re
+from urllib.parse import parse_qs, urlencode, urlparse
 
 import httpx
 from fastapi import HTTPException, Request
@@ -134,11 +135,27 @@ _PASS = ("content-type", "content-length", "content-range", "accept-ranges", "co
 async def relay_segment(payload: str, sig: str, request: Request):
     d = _decode(payload, sig)
     headers = upstream_headers(d)
-    if "range" in request.headers:
-        headers["Range"] = request.headers["range"]
+    rng = request.headers.get("range")
+    if rng:
+        headers["Range"] = rng
     c = client()
     try:
         upstream = await c.send(c.build_request(request.method, d["u"], headers=headers), stream=True)
+        # YouTube can refuse a Range header but accept the same range as a URL parameter
+        m = re.fullmatch(r"bytes=(\d+)-(\d+)", rng or "")
+        host = (urlparse(d["u"]).hostname or "").lower()
+        if upstream.status_code >= 400 and m and host.endswith(".googlevideo.com"):
+            await upstream.aclose()
+            a, b = int(m.group(1)), int(m.group(2))
+            sep = "&" if "?" in d["u"] else "?"
+            h2 = {k: v for k, v in headers.items() if k.lower() != "range"}
+            upstream = await c.send(c.build_request(request.method, f"{d['u']}{sep}range={a}-{b}", headers=h2), stream=True)
+            if upstream.status_code == 200:
+                total = (parse_qs(urlparse(d["u"]).query).get("clen") or ["*"])[0]
+                return StreamingResponse(_body(upstream), status_code=206, headers={
+                    "Content-Type": upstream.headers.get("content-type", "video/mp4"),
+                    "Content-Range": f"bytes {a}-{b}/{total}", "Content-Length": str(b - a + 1),
+                    "Accept-Ranges": "bytes"})
     except httpx.HTTPError as e:
         log.warning("segment fetch failed (%s): %s", urlparse(d["u"]).hostname, e)
         raise HTTPException(502, "upstream segment failed")
@@ -146,12 +163,12 @@ async def relay_segment(payload: str, sig: str, request: Request):
         log.warning("segment upstream returned HTTP %s from %s%s", upstream.status_code, urlparse(d["u"]).hostname,
                     urlparse(d["u"]).path[:60])
     out_headers = {k: v for k, v in upstream.headers.items() if k.lower() in _PASS}
+    return StreamingResponse(_body(upstream), status_code=upstream.status_code, headers=out_headers)
 
-    async def body():
-        try:
-            async for chunk in upstream.aiter_raw():
-                yield chunk
-        finally:
-            await upstream.aclose()
 
-    return StreamingResponse(body(), status_code=upstream.status_code, headers=out_headers)
+async def _body(upstream):
+    try:
+        async for chunk in upstream.aiter_raw():
+            yield chunk
+    finally:
+        await upstream.aclose()
