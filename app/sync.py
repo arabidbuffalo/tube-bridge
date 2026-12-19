@@ -39,10 +39,9 @@ def run_sync() -> bool:
         note("Sync started")
         touched: set = set()
         added = sync_youtube(touched) + sync_floatplane(touched)
-        for season_dir in touched:
-            library.renumber(season_dir)
+        renumbered = sum(library.renumber(d) for d in touched)
         note(f"Sync finished: {added} new item(s)")
-        if added:
+        if added or renumbered:
             refresh_jellyfin()
     except Exception as e:
         log.exception("sync failed")
@@ -75,6 +74,7 @@ def sync_youtube(touched: set) -> int:
                                           uid_type="youtube", uid=sub["channel_id"])
             if new:
                 note(f"{name}: {len(new)} new video(s)")
+            infos = []
             for vid in new:
                 try:
                     info = yt.video_info(vid)
@@ -87,7 +87,9 @@ def sync_youtube(touched: set) -> int:
                     continue
                 if info.get("live_status") in ("is_upcoming", "is_live"):
                     continue  # pick it up once the premiere / stream is over
-                pub = yt.published(info)
+                infos.append((yt.published(info), vid, info))
+            # write oldest first so each new episode gets its final number straight away
+            for pub, vid, info in sorted(infos, key=lambda t: t[0].timestamp()):
                 path = library.write_episode(
                     show_dir, uid_type="youtube", uid=vid, title=info.get("title") or vid,
                     plot=info.get("description") or "", published=pub, runtime_s=info.get("duration"),
@@ -126,7 +128,8 @@ def sync_floatplane(touched: set) -> int:
         try:
             creator = client.creator(cid)
             creator_added = 0
-            for post in client.video_posts(cid, backfill):
+            posts = client.video_posts(cid, backfill)
+            for post in sorted(posts, key=lambda p: p.get("releaseDate") or ""):  # oldest first
                 atts = fp.video_ids(post)
                 if not atts:
                     # the post list doesn't always include attachment ids; the post itself does

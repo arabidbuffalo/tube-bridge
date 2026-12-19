@@ -43,6 +43,12 @@ async def lifespan(app):
     config.reset_generated_cookies()
     if not config.FLOATPLANE_SAILS_SID:
         db.set_setting("fp_user", "")
+    def fix_numbers():
+        changed = library.renumber_all(config.LIBRARY_DIR)
+        if changed:
+            sync.note(f"Fixed episode numbers in {changed} file(s)")
+            sync.refresh_jellyfin()
+    threading.Thread(target=fix_numbers, daemon=True).start()
     threading.Thread(target=sync.scheduler_loop, daemon=True).start()
     threading.Thread(target=updater.loop, daemon=True).start()
     yield

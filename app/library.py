@@ -69,13 +69,16 @@ def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: date
             encoding="utf-8")
     # date + time prefix keeps files in upload order, which renumber() relies on
     base = f"{published:%Y-%m-%d_%H%M} - {safe(title, 100)} [{uid}]"
+    # number it by date among the season's episodes right away (Jellyfin may read it immediately)
+    names = sorted({p.stem for p in sdir.glob("*.nfo") if p.name != "season.nfo"} | {base})
+    episode = names.index(base) + 1
     (sdir / f"{base}.strm").write_text(stream_url + "\n", encoding="utf-8")
     runtime = f"  <runtime>{max(1, round(runtime_s / 60))}</runtime>\n" if runtime_s else ""
     (sdir / f"{base}.nfo").write_text(
         "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n<episodedetails>\n"
         f"  <title>{_x(title)}</title>\n  <plot>{_x(plot)}</plot>\n"
         f"  <aired>{published:%Y-%m-%d}</aired>\n  <premiered>{published:%Y-%m-%d}</premiered>\n"
-        f"  <season>{published.year}</season>\n  <episode>0</episode>\n{runtime}"
+        f"  <season>{published.year}</season>\n  <episode>{episode}</episode>\n{runtime}"
         f"  <studio>{_x(studio)}</studio>\n"
         f"  <uniqueid type=\"{_x(uid_type)}\" default=\"true\">{_x(uid)}</uniqueid>\n</episodedetails>\n",
         encoding="utf-8")
@@ -86,11 +89,19 @@ def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: date
 _EP = re.compile(r"<episode>\d+</episode>")
 
 
-def renumber(season_dir: Path):
-    """Numbers a season's episodes 1..N, oldest first (file names start with date+time)."""
+def renumber(season_dir: Path) -> int:
+    """Numbers a season's episodes 1..N, oldest first (file names start with date+time).
+    Returns how many NFO files changed."""
     nfos = sorted(p for p in season_dir.glob("*.nfo") if p.name != "season.nfo")
+    changed = 0
     for i, p in enumerate(nfos, 1):
         text = p.read_text(encoding="utf-8")
         new = _EP.sub(f"<episode>{i}</episode>", text, count=1)
         if new != text:
             p.write_text(new, encoding="utf-8")
+            changed += 1
+    return changed
+
+
+def renumber_all(root: Path) -> int:
+    return sum(renumber(d) for d in root.glob("*/*/*/") if d.name.startswith("Season "))
