@@ -126,8 +126,13 @@ def pick_stream(info: dict, max_h: int) -> dict:
         v = str(f.get("vcodec", ""))
         return next((i for i, c in enumerate(config.YT_VIDEO_CODECS) if v.startswith(c)), None)
 
+    def av1_ok(f):
+        if not str(f.get("vcodec", "")).startswith("av01") or not config.YT_AV1_MAX_HEIGHT:
+            return True
+        return (f.get("height") or 0) <= config.YT_AV1_MAX_HEIGHT
+
     vids = [f for f in https if _has(f.get("vcodec")) and not _has(f.get("acodec"))
-            and f.get("ext") == "mp4" and codec_rank(f) is not None]
+            and f.get("ext") == "mp4" and codec_rank(f) is not None and av1_ok(f)]
     auds = [f for f in https if _has(f.get("acodec")) and not _has(f.get("vcodec"))
             and f.get("ext") == "m4a" and str(f.get("acodec", "")).startswith("mp4a")]
     if vids and auds:

@@ -62,6 +62,7 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 | `SYNC_INTERVAL_MINUTES` | How often to check for new videos (default `60`). |
 | `SPONSORBLOCK_CATEGORIES` | SponsorBlock categories to cut from YouTube videos (default `sponsor,selfpromo,interaction`). Empty = off. |
 | `YT_VIDEO_CODECS` | YouTube video codecs in order of preference (default `avc1`, H.264, up to 1080p). `avc1,av01` allows 1440p and 4K via AV1, which most Apple TVs decode in software. |
+| `YT_AV1_MAX_HEIGHT` | With `av01` enabled, the highest resolution to use AV1 for (default `0`, no extra limit). `1440` avoids 4K AV1, which is often choppy on Apple TVs without AV1 hardware. |
 | `PROXY_SEGMENTS` | Relay video chunks through tube-bridge (default `true`). Needed for YouTube, whose servers reject Jellyfin's player otherwise. |
 | `YTDLP_UPDATE_TIME` | Daily yt-dlp update time, 24h in your `TZ` (default `00:00`). Leave empty to disable. |
 | `JELLYFIN_URL`, `JELLYFIN_API_KEY` | Optional. tube-bridge asks Jellyfin to rescan as soon as new videos arrive. |

@@ -48,6 +48,10 @@ YT_VIDEO_CODECS = tuple(c.strip() for c in _env("YT_VIDEO_CODECS", "avc1").split
 # Log every playback request (player, range, status). For troubleshooting only.
 LOG_RELAY = _env("LOG_RELAY", "false").lower() in ("1", "true", "yes", "on")
 
+# Highest resolution to use AV1 for (0 = no extra limit). AV1 is decoded in software on most
+# Apple TVs, so e.g. 1440 keeps 4K AV1 (often choppy) out while still allowing 1440p.
+YT_AV1_MAX_HEIGHT = int(_env("YT_AV1_MAX_HEIGHT", "0") or 0)
+
 # Relay video chunks through tube-bridge (fixes CDNs that reject Jellyfin/Infuse).
 PROXY_SEGMENTS = _env("PROXY_SEGMENTS", "true").lower() not in ("0", "false", "no", "off")
 
