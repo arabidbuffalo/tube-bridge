@@ -30,6 +30,9 @@ BACKFILL = int(_env("BACKFILL", "25"))
 # Playlists (incl. Watch Later) are mirrored: up to this many videos, and videos removed
 # from the playlist on YouTube are removed from the library too.
 PLAYLIST_LIMIT = int(_env("PLAYLIST_LIMIT", "200"))
+# Remove Watch Later videos from the library once Jellyfin marks them played (needs
+# JELLYFIN_URL + JELLYFIN_API_KEY). Your YouTube Watch Later list itself is not changed.
+REMOVE_WATCHED = _env("REMOVE_WATCHED", "true").lower() not in ("0", "false", "no", "off")
 
 JELLYFIN_URL = _env("JELLYFIN_URL").rstrip("/")
 JELLYFIN_API_KEY = _env("JELLYFIN_API_KEY")

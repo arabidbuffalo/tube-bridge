@@ -1,4 +1,5 @@
 import logging
+import re
 import threading
 import time
 from collections import deque
@@ -38,6 +39,7 @@ def run_sync() -> bool:
     try:
         note("Sync started")
         touched: set = set()
+        sweep_watched(touched)
         added = sync_youtube(touched) + sync_floatplane(touched)
         removed_any = None in touched
         touched.discard(None)
@@ -186,6 +188,55 @@ def sync_floatplane(touched: set) -> int:
         except Exception as e:
             note(f"Floatplane creator {cid}: {e}")
     return added
+
+
+def _jf_headers():
+    return {"Authorization": f'MediaBrowser Token="{config.JELLYFIN_API_KEY}"', "X-Emby-Token": config.JELLYFIN_API_KEY}
+
+
+def watched_in_jellyfin(show_name: str) -> set:
+    """YouTube ids of episodes in `show_name` that any Jellyfin user has marked played."""
+    base, played = config.JELLYFIN_URL, set()
+    with httpx.Client(headers=_jf_headers(), timeout=20) as c:
+        users = c.get(f"{base}/Users").raise_for_status().json()
+        for u in users:
+            series = c.get(f"{base}/Items", params={"userId": u["Id"], "includeItemTypes": "Series",
+                                                    "recursive": "true", "searchTerm": show_name}).raise_for_status().json()
+            for sr in series.get("Items") or []:
+                if sr.get("Name") != show_name:
+                    continue
+                eps = c.get(f"{base}/Shows/{sr['Id']}/Episodes",
+                            params={"userId": u["Id"], "fields": "Path"}).raise_for_status().json()
+                for ep in eps.get("Items") or []:
+                    m = re.search(r"\[([\w-]{11})\]\.strm$", ep.get("Path") or "")
+                    if m and (ep.get("UserData") or {}).get("Played"):
+                        played.add(m.group(1))
+    return played
+
+
+def sweep_watched(touched: set) -> int:
+    """Watch Later: remove videos Jellyfin marks played and remember them as dismissed
+    (path '') so mirroring doesn't add them back while they're still on the YouTube list."""
+    if not (config.REMOVE_WATCHED and config.JELLYFIN_URL and config.JELLYFIN_API_KEY):
+        return 0
+    removed = 0
+    for sub in db.q("SELECT id, name FROM subs WHERE url=?", (yt.WATCH_LATER,)):
+        try:
+            played = watched_in_jellyfin(sub["name"])
+        except Exception as e:
+            note(f"Couldn't check watched videos in Jellyfin: {e}")
+            continue
+        for r in db.q("SELECT item_id, path FROM items WHERE source='yt' AND grp=? AND path!=''", (str(sub["id"]),)):
+            if r["item_id"] in played:
+                season = library.remove_episode(r["path"])
+                if season and season.exists():
+                    touched.add(season)
+                db.q("UPDATE items SET path='' WHERE source='yt' AND item_id=?", (r["item_id"],))
+                removed += 1
+        if removed:
+            note(f"{sub['name']}: removed {removed} watched video(s)")
+            touched.add(None)
+    return removed
 
 
 def refresh_jellyfin():

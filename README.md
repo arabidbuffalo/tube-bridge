@@ -60,6 +60,7 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 | `MAX_HEIGHT` | Highest quality to stream (default `1080`). |
 | `YT_MAX_HEIGHT` | Optional lower limit for YouTube only, e.g. `1440` while Floatplane stays at `MAX_HEIGHT` (default `0`, no extra limit). Each channel can override it in the web UI, up to `MAX_HEIGHT`. |
 | `PLAYLIST_LIMIT` | Most videos to take from a playlist, including Watch Later (default `200`). Playlists are mirrored: videos removed on YouTube are removed from the library. |
+| `REMOVE_WATCHED` | Remove Watch Later videos from the library once Jellyfin marks them played (default `true`; needs the Jellyfin URL and API key). Your YouTube Watch Later list is never changed. |
 | `BACKFILL` | How many of the newest videos to add per channel (default `25`). |
 | `SYNC_INTERVAL_MINUTES` | How often to check for new videos (default `60`). |
 | `SPONSORBLOCK_CATEGORIES` | SponsorBlock categories to cut from YouTube videos (default `sponsor,selfpromo,interaction`). Empty = off. |
