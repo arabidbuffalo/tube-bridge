@@ -39,9 +39,11 @@ def run_sync() -> bool:
         note("Sync started")
         touched: set = set()
         added = sync_youtube(touched) + sync_floatplane(touched)
-        renumbered = sum(library.renumber(d) for d in touched)
+        removed_any = None in touched
+        touched.discard(None)
+        renumbered = sum(library.renumber(d) for d in touched if d.exists())
         note(f"Sync finished: {added} new item(s)")
-        if added or renumbered:
+        if added or renumbered or removed_any:
             refresh_jellyfin()
     except Exception as e:
         log.exception("sync failed")
@@ -68,7 +70,24 @@ def sync_youtube(touched: set) -> int:
     for sub in db.q("SELECT * FROM subs"):
         name, gid = sub["name"], str(sub["id"])
         try:
-            new = [v for v in yt.list_video_ids(sub["url"], backfill) if v not in known]
+            playlist = yt.is_playlist(sub["url"])
+            limit = config.PLAYLIST_LIMIT if playlist else backfill
+            current = yt.list_video_ids(sub["url"], limit)
+            if playlist and len(current) < limit:
+                # mirror the playlist: drop videos that were removed from it on YouTube
+                gone = [r for r in db.q("SELECT item_id, path FROM items WHERE source='yt' AND grp=?", (gid,))
+                        if r["item_id"] not in set(current)]
+                for r in gone:
+                    if r["path"]:
+                        season = library.remove_episode(r["path"])
+                        if season and season.exists():
+                            touched.add(season)
+                    db.q("DELETE FROM items WHERE source='yt' AND item_id=?", (r["item_id"],))
+                    known.discard(r["item_id"])
+                if gone:
+                    note(f"{name}: removed {len(gone)} video(s) no longer in the playlist")
+                    touched.add(None)
+            new = [v for v in current if v not in known]
             show_dir = library.write_show(root, name, plot=sub["description"], poster_url=sub["avatar"],
                                           fanart_url=sub["banner"], studio="YouTube",
                                           uid_type="youtube", uid=sub["channel_id"])

@@ -18,9 +18,18 @@ def _opts(**extra):
     return o
 
 
+WATCH_LATER = "https://www.youtube.com/playlist?list=WL"
+
+
+def is_playlist(url: str) -> bool:
+    return "list=" in url
+
+
 def normalize(s: str) -> str:
     """Accepts @handle, UC… channel id, channel URL or playlist URL."""
     s = s.strip()
+    if s.lower().replace(" ", "").replace("-", "") in ("wl", "watchlater", ":ytwatchlater"):
+        return WATCH_LATER
     if s.startswith("@"):
         return f"https://www.youtube.com/{s}/videos"
     if re.fullmatch(r"UC[\w-]{22}", s):
@@ -43,8 +52,12 @@ def channel_info(url: str) -> dict:
     def pick(key):
         return next((t["url"] for t in thumbs if t.get("id") == key and t.get("url")), None)
 
-    is_playlist = "list=" in url
-    name = info.get("title") if is_playlist else (info.get("channel") or info.get("uploader") or info.get("title"))
+    if url == WATCH_LATER:
+        name = "Watch Later"
+    elif is_playlist(url):
+        name = info.get("title")
+    else:
+        name = info.get("channel") or info.get("uploader") or info.get("title")
     return {
         "name": name or "YouTube",
         "channel_id": info.get("channel_id") or info.get("id"),

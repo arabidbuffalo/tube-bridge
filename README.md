@@ -48,7 +48,7 @@ cp .env.example .env     # then edit .env
 docker compose up -d --build
 ```
 
-Then open `http://<server>:8484` and add YouTube channels. You can enter `@handle`, a channel URL or a playlist URL. Your Floatplane creators are picked up automatically from the cookie in `.env`.
+Then open `http://<server>:8484` and add YouTube channels. You can enter `@handle`, a channel URL or a playlist URL. Type `watch later` to add your Watch Later list, which needs YouTube cookies. Your Floatplane creators are picked up automatically from the cookie in `.env`.
 
 ### `.env`
 
@@ -59,6 +59,7 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 | `YOUTUBE_COOKIES` / `YOUTUBE_COOKIES_FILE` | Optional. Needed only for members-only or age-restricted videos. |
 | `MAX_HEIGHT` | Highest quality to stream (default `1080`). |
 | `YT_MAX_HEIGHT` | Optional lower limit for YouTube only, e.g. `1440` while Floatplane stays at `MAX_HEIGHT` (default `0`, no extra limit). Each channel can override it in the web UI, up to `MAX_HEIGHT`. |
+| `PLAYLIST_LIMIT` | Most videos to take from a playlist, including Watch Later (default `200`). Playlists are mirrored: videos removed on YouTube are removed from the library. |
 | `BACKFILL` | How many of the newest videos to add per channel (default `25`). |
 | `SYNC_INTERVAL_MINUTES` | How often to check for new videos (default `60`). |
 | `SPONSORBLOCK_CATEGORIES` | SponsorBlock categories to cut from YouTube videos (default `sponsor,selfpromo,interaction`). Empty = off. |

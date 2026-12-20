@@ -130,3 +130,14 @@ def update_stream_links(root: Path, public_url: str) -> int:
             p.write_text(new + "\n", encoding="utf-8")
             changed += 1
     return changed
+
+
+def remove_episode(strm_path: str) -> Path | None:
+    """Delete an episode's .strm, .nfo and thumbnail. Returns its season folder."""
+    p = Path(strm_path)
+    if not p.name.endswith(".strm"):
+        return None
+    stem = p.name[:-len(".strm")]
+    for f in (p, p.with_name(stem + ".nfo"), p.with_name(stem + "-thumb.jpg")):
+        f.unlink(missing_ok=True)
+    return p.parent
