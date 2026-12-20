@@ -88,7 +88,7 @@ def _has(v):
 
 
 def _slim(f: dict, headers: dict) -> dict:
-    keep = ("url", "vcodec", "acodec", "width", "height", "fps", "tbr", "abr", "ext", "format_id")
+    keep = ("url", "vcodec", "acodec", "width", "height", "fps", "tbr", "abr", "ext", "format_id", "dynamic_range")
     d = {k: f.get(k) for k in keep}
     d["headers"] = f.get("http_headers") or headers
     return d
@@ -124,7 +124,16 @@ def pick_stream(info: dict, max_h: int) -> dict:
 
     def codec_rank(f):
         v = str(f.get("vcodec", ""))
-        return next((i for i, c in enumerate(config.YT_VIDEO_CODECS) if v.startswith(c)), None)
+        if v.startswith("vp09.02") or (f.get("dynamic_range") or "SDR") != "SDR":
+            return None  # HDR: skip
+        name = "vp9" if v == "vp9" or v.startswith("vp09") else v
+        return next((i for i, c in enumerate(config.YT_VIDEO_CODECS) if name.startswith(c)), None)
+
+    def container_ok(f):
+        name = str(f.get("vcodec", ""))
+        if name == "vp9" or name.startswith("vp09"):
+            return f.get("ext") == "webm"  # repackaged by webm.py
+        return f.get("ext") == "mp4"
 
     def av1_ok(f):
         if not str(f.get("vcodec", "")).startswith("av01") or not config.YT_AV1_MAX_HEIGHT:
@@ -132,7 +141,7 @@ def pick_stream(info: dict, max_h: int) -> dict:
         return (f.get("height") or 0) <= config.YT_AV1_MAX_HEIGHT
 
     vids = [f for f in https if _has(f.get("vcodec")) and not _has(f.get("acodec"))
-            and f.get("ext") == "mp4" and codec_rank(f) is not None and av1_ok(f)]
+            and container_ok(f) and codec_rank(f) is not None and av1_ok(f)]
     auds = [f for f in https if _has(f.get("acodec")) and not _has(f.get("vcodec"))
             and f.get("ext") == "m4a" and str(f.get("acodec", "")).startswith("mp4a")]
     if vids and auds:

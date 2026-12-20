@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import config, dash, db, debug, library, proxy, sponsorblock, sync, updater
+from . import config, dash, db, debug, library, proxy, sponsorblock, sync, updater, webm
 from . import floatplane as fp
 from . import youtube as yt
 
@@ -29,7 +29,7 @@ class _QuietRelay(logging.Filter):
     """Hide successful access-log lines for relayed chunks and the UI's status polling (errors still show)."""
     def filter(self, record):
         msg = record.getMessage()
-        noisy = any(x in msg for x in ('/seg', '/hls', '/dash', '"GET /api/state', '"GET /health'))
+        noisy = any(x in msg for x in ('/seg', '/hls', '/dash', '/vp9', '"GET /api/state', '"GET /health'))
         ok = any(x in msg for x in ('" 200', '" 206', '" 304'))
         return not (noisy and ok)
 
@@ -83,7 +83,7 @@ _trace_log()
 
 @app.middleware("http")
 async def _trace(request: Request, call_next):
-    if not config.LOG_RELAY or not request.url.path.startswith(("/play", "/seg", "/hls", "/dash")):
+    if not config.LOG_RELAY or not request.url.path.startswith(("/play", "/seg", "/hls", "/dash", "/vp9")):
         return await call_next(request)
     started = time.time()
     try:
@@ -302,8 +302,8 @@ def _serve(key, resolver, request: Request):
             return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
         if r["kind"] == "dash":
             try:  # make sure both files can be indexed before handing out the playlist
-                _, vsegs = dash.index(r["video"]["url"], proxy.clean_headers(r["video"].get("headers")))
-                _, asegs = dash.index(r["audio"]["url"], proxy.clean_headers(r["audio"].get("headers")))
+                _, vsegs = dash.index_for(r["video"], proxy.clean_headers(r["video"].get("headers")))
+                _, asegs = dash.index_for(r["audio"], proxy.clean_headers(r["audio"].get("headers")))
                 if r.get("skip") and "windows" not in r:
                     # cut video and audio at the same instants so they stay in sync
                     r["windows"] = sponsorblock.align(r["skip"], [[x[2] for x in vsegs], [x[2] for x in asegs]])
@@ -412,6 +412,27 @@ def _relay_playlist(d: dict, request: Request):
     text = _cut(_rewrite(r.text, str(r.url), d.get("h") or {}, d.get("k"), d.get("a")), d.get("k"), "sub-playlist")
     return Response(text,
                     media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+
+
+@app.api_route("/vp9/{lid}/{name}", methods=["GET", "HEAD"])
+def relay_vp9(lid: str, name: str, request: Request):
+    d = proxy.lookup(lid)
+    h = proxy.upstream_headers(d)
+    try:
+        if name == "index.m3u8":
+            text = _cut(webm.media_playlist(lid, d["u"], h), d.get("k"), "stream", exact=bool(d.get("kx")))
+            return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+        if name == "init.mp4":
+            return Response(webm.init_segment(d["u"], h), media_type="video/mp4")
+        n = name.removesuffix(".mp4")
+        if not n.isdigit():
+            raise HTTPException(404, "not found")
+        return Response(webm.media_segment(d["u"], h, int(n)), media_type="video/mp4")
+    except HTTPException:
+        raise
+    except Exception as e:
+        log.warning("VP9 %s failed: %s", name, e)
+        raise HTTPException(502, f"VP9 repackaging failed: {e}")
 
 
 @app.api_route("/dash/{lid}/{name}", methods=["GET", "HEAD"])

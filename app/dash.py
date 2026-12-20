@@ -13,7 +13,7 @@ import threading
 import time
 
 import httpx
-from urllib.parse import urlparse
+from urllib.parse import parse_qs, urlparse
 
 from . import config, proxy
 
@@ -57,6 +57,30 @@ def _fetch(url, headers, start, end) -> bytes:
         except httpx.HTTPError as e:
             last = str(e)
     raise RuntimeError(f"couldn't read the start of the video file ({last})")
+
+
+def content_length(url: str, headers: dict) -> int:
+    """Total file size: YouTube puts it in the URL (clen=); otherwise ask the server."""
+    clen = (parse_qs(urlparse(url).query).get("clen") or [None])[0]
+    if clen and clen.isdigit():
+        return int(clen)
+    h = dict(headers or {})
+    h["Range"] = "bytes=0-0"
+    with httpx.stream("GET", url, headers=h, timeout=20, follow_redirects=True) as r:
+        cr = r.headers.get("content-range", "")
+        if "/" in cr and cr.rsplit("/", 1)[1].isdigit():
+            return int(cr.rsplit("/", 1)[1])
+        if r.status_code == 200 and r.headers.get("content-length", "").isdigit():
+            return int(r.headers["content-length"])
+    raise RuntimeError("couldn't tell the video file's size")
+
+
+def index_for(fmt: dict, headers: dict):
+    """Chunk index for a YouTube DASH file: fMP4 (sidx) or WebM (Cues)."""
+    if fmt.get("ext") == "webm":
+        from . import webm
+        return webm.index(fmt["url"], headers)
+    return index(fmt["url"], headers)
 
 
 def _boxes(data: bytes, pos: int = 0):
@@ -149,10 +173,12 @@ def media_playlist(url: str, headers: dict, ext: str = "mp4") -> str:
 def master_playlist(video: dict, audio: dict, headers: dict, skip=None, exact=False) -> str:
     vh = proxy.clean_headers(video.get("headers") or headers)
     ah = proxy.clean_headers(audio.get("headers") or headers)
-    vlink = proxy.link(video["url"], vh, skip=skip, route="dash", ext="mp4", exact=exact)
+    vroute = "vp9" if video.get("ext") == "webm" else "dash"  # WebM chunks get repackaged to fMP4
+    vlink = proxy.link(video["url"], vh, skip=skip, route=vroute, ext="mp4", exact=exact)
     alink = proxy.link(audio["url"], ah, skip=skip, route="dash", ext="m4a", exact=exact)
     bw = int(((video.get("tbr") or 2500) + (audio.get("abr") or 128)) * 1000)
-    attrs = [f"BANDWIDTH={bw}", f'CODECS="{video["vcodec"]},{audio["acodec"]}"', 'AUDIO="aud"']
+    vcodec = "vp09.00.50.08" if video["vcodec"] == "vp9" else video["vcodec"]
+    attrs = [f"BANDWIDTH={bw}", f'CODECS="{vcodec},{audio["acodec"]}"', 'AUDIO="aud"']
     if video.get("width") and video.get("height"):
         attrs.append(f"RESOLUTION={video['width']}x{video['height']}")
     if video.get("fps"):

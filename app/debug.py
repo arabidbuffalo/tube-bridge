@@ -102,7 +102,7 @@ def youtube_report(vid: str) -> str:
             _try("range= parameter, all headers", dash.range_url(url, 0, 1023), proxy.clean_headers(hdrs), out, rng=None)
             _try("no range (what ffmpeg does)", url, proxy.clean_headers(hdrs), out, rng=None)
             try:
-                init, segs = dash.index(url, proxy.clean_headers(hdrs))
+                init, segs = dash.index_for(f if r["kind"] == "dash" else {"url": url}, proxy.clean_headers(hdrs))
                 out.append(f"  chunk index: OK, {len(segs)} chunks, init {init} bytes")
             except Exception as e:
                 out.append(f"  chunk index: FAILED – {e}")
