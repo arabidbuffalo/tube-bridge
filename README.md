@@ -58,6 +58,7 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 | `FLOATPLANE_SAILS_SID` | Floatplane login cookie (see below). |
 | `YOUTUBE_COOKIES` / `YOUTUBE_COOKIES_FILE` | Optional. Needed only for members-only or age-restricted videos. |
 | `MAX_HEIGHT` | Highest quality to stream (default `1080`). |
+| `YT_MAX_HEIGHT` | Optional lower limit for YouTube only, e.g. `1440` while Floatplane stays at `MAX_HEIGHT` (default `0`, no extra limit). |
 | `BACKFILL` | How many of the newest videos to add per channel (default `25`). |
 | `SYNC_INTERVAL_MINUTES` | How often to check for new videos (default `60`). |
 | `SPONSORBLOCK_CATEGORIES` | SponsorBlock categories to cut from YouTube videos (default `sponsor,selfpromo,interaction`). Empty = off. |

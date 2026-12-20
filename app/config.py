@@ -20,6 +20,12 @@ CONFIG_DIR = Path(_env("CONFIG_DIR", "/config"))
 SYNC_INTERVAL_MINUTES = int(_env("SYNC_INTERVAL_MINUTES", "60"))
 STREAM_CACHE_SECONDS = int(_env("STREAM_CACHE_SECONDS", "3600"))
 MAX_HEIGHT = int(_env("MAX_HEIGHT", "1080"))
+# Optional YouTube-only limit (e.g. 1440 while Floatplane stays at MAX_HEIGHT). 0 = use MAX_HEIGHT.
+YT_MAX_HEIGHT = int(_env("YT_MAX_HEIGHT", "0") or 0)
+
+
+def youtube_max_height() -> int:
+    return min(MAX_HEIGHT, YT_MAX_HEIGHT) if YT_MAX_HEIGHT else MAX_HEIGHT
 BACKFILL = int(_env("BACKFILL", "25"))
 
 JELLYFIN_URL = _env("JELLYFIN_URL").rstrip("/")

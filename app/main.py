@@ -339,7 +339,7 @@ def play_youtube(vid: str, request: Request):
     vid = vid.removesuffix(".m3u8")  # .strm links end in .m3u8 so players know it's HLS
     if not re.fullmatch(r"[\w-]{11}", vid):
         raise HTTPException(400, "bad id")
-    max_h = config.MAX_HEIGHT
+    max_h = config.youtube_max_height()
 
     def resolve():
         r = yt.resolve_stream(vid, max_h)

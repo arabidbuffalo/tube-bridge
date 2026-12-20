@@ -49,7 +49,7 @@ class _Capture(logging.Handler):
 
 def youtube_report(vid: str) -> str:
     out = [f"tube-bridge YouTube diagnostics for {vid}", f"yt-dlp {yt_dlp.version.__version__}",
-           f"cookies: {config.youtube_cookie_mode() or 'none'}", f"max height: {config.MAX_HEIGHT}, codecs: {','.join(config.YT_VIDEO_CODECS)}", ""]
+           f"cookies: {config.youtube_cookie_mode() or 'none'}", f"max height: {config.youtube_max_height()}, codecs: {','.join(config.YT_VIDEO_CODECS)}", ""]
     warnings = io.StringIO()
 
     class Log:
@@ -75,7 +75,7 @@ def youtube_report(vid: str) -> str:
         out.append("yt-dlp said:\n" + warnings.getvalue().rstrip())
     out.append("")
     try:
-        r = yt.pick_stream(info, config.MAX_HEIGHT)
+        r = yt.pick_stream(info, config.youtube_max_height())
     except Exception as e:
         return "\n".join(out + [f"no playable format: {e}"])
     out.append(f"chosen: {r['kind']} – {r.get('desc')}")
