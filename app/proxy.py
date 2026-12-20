@@ -130,12 +130,14 @@ def lookup(lid: str) -> dict:
     return hit[1]
 
 
-def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None) -> str:
+def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None, exact=False) -> str:
     """Public URL that relays `url`: route 'hls' (sub-playlist), 'seg' (media bytes) or 'dash'
     (fragmented MP4 turned into an HLS playlist). `skip` carries SponsorBlock ranges along."""
     data = {"u": url, "h": headers}
     if skip:
         data["k"] = skip
+        if exact:
+            data["kx"] = True
     if auth:
         data["a"] = auth
     route = route or ("hls" if is_playlist(url) else "seg")

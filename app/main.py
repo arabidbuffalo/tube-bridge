@@ -244,9 +244,9 @@ def _rewrite(text: str, base: str, headers: dict, skip=None, auth=None) -> str:
     return "\n".join(out) + "\n"
 
 
-def _cut(text: str, skip, label: str) -> str:
+def _cut(text: str, skip, label: str, exact: bool = False) -> str:
     if skip:
-        text, removed = sponsorblock.cut_playlist(text, skip)
+        text, removed = sponsorblock.cut_playlist(text, skip, exact=exact)
         if removed:
             log.info("SponsorBlock: cut %.0fs from %s", removed, label)
     return text
@@ -302,8 +302,11 @@ def _serve(key, resolver, request: Request):
             return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
         if r["kind"] == "dash":
             try:  # make sure both files can be indexed before handing out the playlist
-                dash.index(r["video"]["url"], proxy.clean_headers(r["video"].get("headers")))
-                dash.index(r["audio"]["url"], proxy.clean_headers(r["audio"].get("headers")))
+                _, vsegs = dash.index(r["video"]["url"], proxy.clean_headers(r["video"].get("headers")))
+                _, asegs = dash.index(r["audio"]["url"], proxy.clean_headers(r["audio"].get("headers")))
+                if r.get("skip") and "windows" not in r:
+                    # cut video and audio at the same instants so they stay in sync
+                    r["windows"] = sponsorblock.align(r["skip"], [[x[2] for x in vsegs], [x[2] for x in asegs]])
             except Exception as e:
                 log.warning("play %s: reading YouTube's chunk index failed (%s); using ffmpeg remux instead", key[1], e)
                 r = {"kind": "mux", "video": r["video"]["url"], "audio": r["audio"]["url"],
@@ -313,7 +316,8 @@ def _serve(key, resolver, request: Request):
         if r["kind"] == "dash":
             if request.method == "GET":
                 log.info("play %s: %s (YouTube DASH as HLS), playlist sent", key[1], r.get("desc"))
-            text = dash.master_playlist(r["video"], r["audio"], r.get("headers") or {}, r.get("skip"))
+            text = dash.master_playlist(r["video"], r["audio"], r.get("headers") or {},
+                                        r.get("windows", r.get("skip")), exact="windows" in r)
             return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
         if r["kind"] == "direct":
             log.info("play %s: %s", key[1], r.get("desc"))
@@ -427,7 +431,7 @@ def _relay_dash(d: dict, request: Request):
     except Exception as e:
         log.warning("building playlist from YouTube's index failed: %s", e)
         raise HTTPException(502, f"Could not read stream index: {e}")
-    text = _cut(text, d.get("k"), "stream")
+    text = _cut(text, d.get("k"), "stream", exact=bool(d.get("kx")))
     return Response(text,
                     media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
 

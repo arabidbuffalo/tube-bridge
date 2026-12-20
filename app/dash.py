@@ -146,11 +146,11 @@ def media_playlist(url: str, headers: dict, ext: str = "mp4") -> str:
     return "\n".join(out) + "\n"
 
 
-def master_playlist(video: dict, audio: dict, headers: dict, skip=None) -> str:
+def master_playlist(video: dict, audio: dict, headers: dict, skip=None, exact=False) -> str:
     vh = proxy.clean_headers(video.get("headers") or headers)
     ah = proxy.clean_headers(audio.get("headers") or headers)
-    vlink = proxy.link(video["url"], vh, skip=skip, route="dash", ext="mp4")
-    alink = proxy.link(audio["url"], ah, skip=skip, route="dash", ext="m4a")
+    vlink = proxy.link(video["url"], vh, skip=skip, route="dash", ext="mp4", exact=exact)
+    alink = proxy.link(audio["url"], ah, skip=skip, route="dash", ext="m4a", exact=exact)
     bw = int(((video.get("tbr") or 2500) + (audio.get("abr") or 128)) * 1000)
     attrs = [f"BANDWIDTH={bw}", f'CODECS="{video["vcodec"]},{audio["acodec"]}"', 'AUDIO="aud"']
     if video.get("width") and video.get("height"):

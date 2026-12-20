@@ -4,6 +4,7 @@ and removes them from the HLS playlist, so every player (Infuse included) skips 
 Uses SponsorBlock's privacy-preserving lookup: only the first 4 characters of the
 video id's SHA-256 hash are sent, so the server never learns which video you watch.
 """
+import bisect
 import hashlib
 import json
 import logging
@@ -43,9 +44,52 @@ def skip_ranges(video_id: str) -> list[tuple[float, float]]:
     return merged
 
 
-def cut_playlist(text: str, ranges) -> tuple[str, float]:
-    """Drops media segments that are at least half inside a skip range.
-    Cuts are accurate to roughly one segment (a few seconds)."""
+def _bounds(durations) -> list[float]:
+    t, out = 0.0, [0.0]
+    for d in durations:
+        t += d
+        out.append(t)
+    return out
+
+
+def align(ranges, tracks, tol: float = 0.3):
+    """Snap skip ranges to times where every track (e.g. video and audio) has a chunk
+    boundary, so all tracks lose exactly the same stretch and stay in sync.
+    `tracks` is a list of chunk-duration lists."""
+    if not ranges or not tracks:
+        return ranges
+    bounds = [_bounds(t) for t in tracks if t]
+    if not bounds:
+        return ranges
+
+    def gap(b, x):
+        i = bisect.bisect_left(b, x)
+        return min((abs(b[j] - x) for j in (i - 1, i) if 0 <= j < len(b)), default=1e9)
+
+    coarse = max(bounds, key=lambda b: b[-1] / max(1, len(b) - 1))  # longest chunks
+    common = [c for c in coarse if all(gap(b, c) <= tol for b in bounds)]
+    if len(common) < 2:
+        return []
+    windows = []
+    for a, b in ranges:
+        start = min(common, key=lambda c: abs(c - a))
+        end = min(common, key=lambda c: abs(c - b))
+        if end - start > 0.5:
+            windows.append((start, end))
+    merged = []
+    for a, b in sorted(windows):
+        if merged and a <= merged[-1][1] + tol:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
+def cut_playlist(text: str, ranges, exact: bool = False, tol: float = 0.3) -> tuple[str, float]:
+    """Drops media segments inside skip ranges.
+    Default: segments at least half inside a range (accurate to about one segment).
+    exact=True: only segments wholly inside a range (use with align(), so every track of
+    a stream cuts the same stretch)."""
     if not ranges or "#EXTINF" not in text:
         return text, 0.0
     out, block = [], None
@@ -67,8 +111,12 @@ def cut_playlist(text: str, ranges) -> tuple[str, float]:
         if s and not s.startswith("#"):  # the segment URI closes the block
             start, end = t, t + dur
             t = end
-            overlap = sum(max(0.0, min(end, b) - max(start, a)) for a, b in ranges)
-            if dur > 0 and overlap >= dur / 2:
+            if exact:
+                drop = dur > 0 and any(start >= a - tol and end <= b + tol for a, b in ranges)
+            else:
+                overlap = sum(max(0.0, min(end, b) - max(start, a)) for a, b in ranges)
+                drop = dur > 0 and overlap >= dur / 2
+            if drop:
                 removed += dur
                 need_discontinuity = True
             else:
