@@ -32,12 +32,16 @@
   button.ghost { background:transparent; color:var(--comment); border:1px solid var(--line); font-weight:500; }
   button.ghost:hover { color:var(--red); border-color:var(--red); }
   button:disabled { opacity:.5; cursor:default; }
+  select { background:var(--bg-darker); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 10px; font:inherit; font-size:13px; }
+  select:focus { outline:none; border-color:var(--purple); }
   ul { list-style:none; margin:12px 0 0; padding:0; }
-  li { display:flex; align-items:center; gap:12px; padding:10px 0; border-top:1px solid var(--line); }
+  li { display:flex; align-items:center; flex-wrap:wrap; gap:10px 12px; padding:10px 0; border-top:1px solid var(--line); }
+  li .actions { display:flex; gap:8px; margin-left:auto; }
+  @media (max-width: 560px) { li .actions { width:100%; padding-left:50px; } li .actions select { flex:1; } }
   li img { width:38px; height:38px; border-radius:50%; object-fit:cover; background:var(--line); flex:none; }
-  li .meta { flex:1; min-width:0; }
+  li .meta { flex:1 1 180px; min-width:0; }
   li .name { font-weight:600; }
-  .small { color:var(--comment); font-size:12px; overflow:hidden; text-overflow:ellipsis; }
+  .small { color:var(--comment); font-size:12px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
   .err { color:var(--red); font-size:13px; margin-top:8px; }
   .dot { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:6px; vertical-align:middle; }
   .status { display:flex; flex-direction:column; gap:6px; font-size:14px; }
@@ -95,6 +99,7 @@ async function api(path, opts = {}) {
 }
 
 async function load() {
+  if (document.activeElement && document.activeElement.tagName === "SELECT") return;
   const s = await api("/api/state");
   $("pub").textContent = `Streaming from ${s.public_url}`;
 
@@ -106,7 +111,13 @@ async function load() {
         <div class="small">${x.count} videos · ${x.last_sync ? "synced " + esc(x.last_sync.replace("T", " ")) : "waiting for first sync"}</div>
         ${x.last_error ? `<div class="small" style="color:var(--red)">${esc(x.last_error)}</div>` : ""}
       </div>
+      <div class="actions">
+      <select data-sub="${x.id}" title="Highest resolution for this channel">
+        ${[["", `Default (${s.youtube_default_height}p)`], ["2160", "4K"], ["1440", "1440p"], ["1080", "1080p"], ["720", "720p"], ["480", "480p"]]
+          .map(([v, l]) => `<option value="${v}" ${String(x.max_height ?? "") === v ? "selected" : ""}>${l}</option>`).join("")}
+      </select>
       <button class="ghost" data-id="${x.id}" data-name="${esc(x.name)}">Remove</button>
+      </div>
     </li>`).join("") || `<li class="small">No channels yet. Add one above.</li>`;
 
   const f = s.floatplane;
@@ -144,6 +155,13 @@ $("subs").onclick = async e => {
   const b = e.target.closest("button[data-id]");
   if (!b || !confirm(`Remove ${b.dataset.name}? Its videos will disappear from Jellyfin.`)) return;
   await api(`/api/subs/${b.dataset.id}`, { method: "DELETE" }); load();
+};
+
+$("subs").onchange = async e => {
+  const sel = e.target.closest("select[data-sub]");
+  if (!sel) return;
+  await api(`/api/subs/${sel.dataset.sub}`, { method: "PATCH", body: JSON.stringify({ max_height: sel.value ? +sel.value : null }) });
+  load();
 };
 
 $("syncBtn").onclick = async () => { await api("/api/sync", { method: "POST" }); load(); };

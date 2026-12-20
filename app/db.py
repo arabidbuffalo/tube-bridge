@@ -39,6 +39,10 @@ def init():
         _conn = sqlite3.connect(str(config.CONFIG_DIR / "bridge.db"), check_same_thread=False)
         _conn.row_factory = sqlite3.Row
         _conn.executescript(SCHEMA)
+        cols = {r[1] for r in _conn.execute("PRAGMA table_info(subs)")}
+        if "max_height" not in cols:  # per-channel resolution limit (NULL = default)
+            _conn.execute("ALTER TABLE subs ADD COLUMN max_height INTEGER")
+            _conn.commit()
     return _conn
 
 

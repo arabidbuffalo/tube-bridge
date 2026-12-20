@@ -113,7 +113,7 @@ def index():
 @app.get("/api/state")
 def state():
     subs = [dict(r) for r in db.q(
-        "SELECT s.id, s.url, s.name, s.avatar, s.last_sync, s.last_error, "
+        "SELECT s.id, s.url, s.name, s.avatar, s.last_sync, s.last_error, s.max_height, "
         "(SELECT COUNT(*) FROM items i WHERE i.source='yt' AND i.grp=CAST(s.id AS TEXT) AND i.path!='') AS count "
         "FROM subs s ORDER BY s.name COLLATE NOCASE")]
     fp_shows = [dict(r) for r in db.q(
@@ -125,6 +125,7 @@ def state():
         "floatplane": {"configured": bool(config.FLOATPLANE_SAILS_SID), "user": db.get_setting("fp_user"),
                        "error": db.get_setting("fp_error"), "shows": fp_shows},
         "youtube_cookies": config.youtube_cookie_mode(),
+        "youtube_default_height": config.youtube_max_height(),
         "settings": {"max_height": config.MAX_HEIGHT, "backfill": config.BACKFILL,
                      "interval": config.SYNC_INTERVAL_MINUTES, "ytdlp": yt.yt_dlp.version.__version__,
                      "ytdlp_update": config.YTDLP_UPDATE_TIME,
@@ -153,6 +154,30 @@ def add_sub(body: SubIn):
         raise HTTPException(409, "You're already subscribed to that")
     sync.start_background()
     return {"ok": True, "name": info["name"]}
+
+
+class SubUpdate(BaseModel):
+    max_height: int | None = None
+
+
+@app.patch("/api/subs/{sub_id}")
+def update_sub(sub_id: int, body: SubUpdate):
+    h = body.max_height
+    if h is not None and h not in (360, 480, 720, 1080, 1440, 2160):
+        raise HTTPException(400, "unsupported resolution")
+    if not db.q("SELECT id FROM subs WHERE id=?", (sub_id,)):
+        raise HTTPException(404, "Not found")
+    db.q("UPDATE subs SET max_height=? WHERE id=?", (h, sub_id))
+    return {"ok": True}
+
+
+def youtube_height_for(vid: str) -> int:
+    """The video's channel setting if it has one (never above MAX_HEIGHT), else the default."""
+    rows = db.q("SELECT s.max_height FROM items i JOIN subs s ON CAST(s.id AS TEXT)=i.grp "
+                "WHERE i.source='yt' AND i.item_id=? AND s.max_height IS NOT NULL", (vid,))
+    if rows:
+        return min(int(rows[0]["max_height"]), config.MAX_HEIGHT)
+    return config.youtube_max_height()
 
 
 @app.delete("/api/subs/{sub_id}")
@@ -339,7 +364,7 @@ def play_youtube(vid: str, request: Request):
     vid = vid.removesuffix(".m3u8")  # .strm links end in .m3u8 so players know it's HLS
     if not re.fullmatch(r"[\w-]{11}", vid):
         raise HTTPException(400, "bad id")
-    max_h = config.youtube_max_height()
+    max_h = youtube_height_for(vid)
 
     def resolve():
         r = yt.resolve_stream(vid, max_h)
@@ -352,7 +377,7 @@ def play_youtube(vid: str, request: Request):
             time.sleep(min(wait + 0.5, 90))
         return r
 
-    return _serve(("yt", vid), resolve, request)
+    return _serve(("yt", vid, max_h), resolve, request)  # a changed setting takes effect at once
 
 
 @app.api_route("/play/fp/{vid}", methods=["GET", "HEAD"])
