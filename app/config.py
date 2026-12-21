@@ -36,6 +36,9 @@ REMOVE_WATCHED = _env("REMOVE_WATCHED", "true").lower() not in ("0", "false", "n
 
 JELLYFIN_URL = _env("JELLYFIN_URL").rstrip("/")
 JELLYFIN_API_KEY = _env("JELLYFIN_API_KEY")
+# Where Jellyfin sees tube-bridge's library folder (the right side of its volume line),
+# used to ask Jellyfin to re-read a single video after its length changes.
+JELLYFIN_LIBRARY_PATH = _env("JELLYFIN_LIBRARY_PATH", "/media/tube-bridge").rstrip("/")
 
 # --- Floatplane: value of the `sails.sid` cookie from a logged-in browser
 FLOATPLANE_SAILS_SID = _env("FLOATPLANE_SAILS_SID")

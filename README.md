@@ -68,6 +68,7 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 | `YT_AV1_MAX_HEIGHT` | With `av01` enabled, the highest resolution to use AV1 for (default `0`, no extra limit). `1440` avoids 4K AV1, which is often choppy on Apple TVs without AV1 hardware. |
 | `PROXY_SEGMENTS` | Relay video chunks through tube-bridge (default `true`). Needed for YouTube, whose servers reject Jellyfin's player otherwise. |
 | `YTDLP_UPDATE_TIME` | Daily yt-dlp update time, 24h in your `TZ` (default `00:00`). Leave empty to disable. |
+| `JELLYFIN_LIBRARY_PATH` | Where Jellyfin sees tube-bridge's library folder (default `/media/tube-bridge`). Used to have Jellyfin re-read one video after its length changes. |
 | `JELLYFIN_URL`, `JELLYFIN_API_KEY` | Optional. tube-bridge asks Jellyfin to rescan as soon as new videos arrive. |
 
 Wrap cookie values in single quotes. Restart the container after you edit `.env`: `docker compose up -d`.

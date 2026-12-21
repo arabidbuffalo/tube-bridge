@@ -307,6 +307,18 @@ def _mux(r):
         p.wait()
 
 
+def _update_length(vid: str, seconds: float):
+    """Keep Jellyfin's runtime equal to the (SponsorBlock-shortened) stream, so finishing
+    a video marks it played and resume percentages are right."""
+    try:
+        for row in db.q("SELECT path FROM items WHERE source='yt' AND item_id=? AND path!=''", (vid,)):
+            if library.set_runtime(row["path"], seconds):
+                log.info("play %s: length is now %.0f min after SponsorBlock cuts; updating Jellyfin", vid, seconds / 60)
+                sync.jellyfin_file_changed(row["path"])  # the .strm is the item Jellyfin tracks
+    except Exception as e:
+        log.warning("updating length for %s failed: %s", vid, e)
+
+
 def _serve(key, resolver, request: Request):
     for attempt in (0, 1):
         try:
@@ -332,6 +344,10 @@ def _serve(key, resolver, request: Request):
                 if r.get("skip") and "windows" not in r:
                     # cut on the video's chunk boundaries; audio is trimmed to the same instants
                     r["windows"] = sponsorblock.video_windows(r["skip"], [x[2] for x in vsegs])
+                if "length_checked" not in r:
+                    r["length_checked"] = True
+                    length = sum(x[2] for x in vsegs) - sponsorblock.total(r.get("windows"))
+                    threading.Thread(target=_update_length, args=(key[1], length), daemon=True).start()
             except Exception as e:
                 log.warning("play %s: reading YouTube's chunk index failed (%s); using ffmpeg remux instead", key[1], e)
                 r = {"kind": "mux", "video": r["video"]["url"], "audio": r["audio"]["url"],

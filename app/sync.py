@@ -7,7 +7,7 @@ from datetime import datetime
 
 import httpx
 
-from . import config, db, library
+from . import config, db, library, sponsorblock
 from . import floatplane as fp
 from . import youtube as yt
 
@@ -113,7 +113,7 @@ def sync_youtube(touched: set) -> int:
             for pub, vid, info in sorted(infos, key=lambda t: t[0].timestamp()):
                 path = library.write_episode(
                     show_dir, uid_type="youtube", uid=vid, title=info.get("title") or vid,
-                    plot=info.get("description") or "", published=pub, runtime_s=info.get("duration"),
+                    plot=info.get("description") or "", published=pub, runtime_s=_cut_length(vid, info.get("duration")),
                     stream_url=library.stream_link(config.PUBLIC_URL, "yt", vid), thumb_url=info.get("thumbnail"),
                     studio="YouTube")
                 touched.add(path.parent)
@@ -237,6 +237,28 @@ def sweep_watched(touched: set) -> int:
             note(f"{sub['name']}: removed {removed} watched video(s)")
             touched.add(None)
     return removed
+
+
+def _cut_length(vid: str, duration):
+    """Length after SponsorBlock cuts (what the stream will actually be), so Jellyfin's
+    'played' threshold matches. Corrected exactly when the video is first played."""
+    if not duration:
+        return duration
+    return max(1, duration - sponsorblock.total(sponsorblock.skip_ranges(vid)))
+
+
+def jellyfin_file_changed(local_path: str):
+    """Ask Jellyfin to re-read one file (its metadata changed); full rescan as a fallback."""
+    if not (config.JELLYFIN_URL and config.JELLYFIN_API_KEY):
+        return
+    rel = str(local_path).removeprefix(str(config.LIBRARY_DIR)).lstrip("/")
+    path = f"{config.JELLYFIN_LIBRARY_PATH}/{rel}"
+    try:
+        httpx.post(f"{config.JELLYFIN_URL}/Library/Media/Updated", headers=_jf_headers(), timeout=15,
+                   json={"Updates": [{"Path": path, "UpdateType": "Modified"}]}).raise_for_status()
+    except Exception as e:
+        log.info("targeted Jellyfin update failed (%s); doing a full rescan", e)
+        refresh_jellyfin()
 
 
 def refresh_jellyfin():

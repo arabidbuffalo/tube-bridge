@@ -141,3 +141,22 @@ def remove_episode(strm_path: str) -> Path | None:
     for f in (p, p.with_name(stem + ".nfo"), p.with_name(stem + "-thumb.jpg")):
         f.unlink(missing_ok=True)
     return p.parent
+
+
+_RUNTIME = re.compile(r"<runtime>\d+</runtime>")
+
+
+def set_runtime(strm_path: str, seconds: float) -> bool:
+    """Set an episode's length (Jellyfin uses it to decide 'played' vs 'resume').
+    Returns True if the NFO changed."""
+    nfo = Path(strm_path).with_suffix(".nfo")
+    if not nfo.exists() or seconds <= 0:
+        return False
+    text = nfo.read_text(encoding="utf-8")
+    tag = f"<runtime>{max(1, round(seconds / 60))}</runtime>"
+    new = _RUNTIME.sub(tag, text, count=1) if _RUNTIME.search(text) else \
+        text.replace("</episodedetails>", f"  {tag}\n</episodedetails>")
+    if new == text:
+        return False
+    nfo.write_text(new, encoding="utf-8")
+    return True

@@ -44,6 +44,11 @@ def skip_ranges(video_id: str) -> list[tuple[float, float]]:
     return merged
 
 
+def total(ranges) -> float:
+    """Seconds covered by (already merged) ranges."""
+    return sum(max(0.0, b - a) for a, b in ranges or [])
+
+
 def _bounds(durations) -> list[float]:
     t, out = 0.0, [0.0]
     for d in durations:
