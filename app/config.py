@@ -1,7 +1,10 @@
 """All configuration comes from environment variables (see .env.example)."""
+import contextvars
 import logging
 import os
 import re
+import secrets
+from urllib.parse import urlparse
 from pathlib import Path
 
 log = logging.getLogger("config")
@@ -54,6 +57,38 @@ YOUTUBE_COOKIES = _env("YOUTUBE_COOKIES")
 YOUTUBE_COOKIES_FILE = _env("YOUTUBE_COOKIES_FILE")
 
 USER_AGENT = "tube-bridge/1.0"
+
+# --- Remote access (optional): a public https address for tube-bridge, e.g. through the
+# same Cloudflare tunnel as Jellyfin. Only playback works there, and only with a secret key.
+REMOTE_URL = _env("REMOTE_URL").rstrip("/")
+REMOTE_HOST = (urlparse(REMOTE_URL).hostname or "").lower() if REMOTE_URL else ""
+# When a request through REMOTE_URL comes from your own home connection, send it to
+# PUBLIC_URL instead so video doesn't leave the house and come back.
+LAN_SHORTCUT = _env("LAN_SHORTCUT", "true").lower() not in ("0", "false", "no", "off")
+
+
+def _remote_key() -> str:
+    if _env("REMOTE_KEY"):
+        return _env("REMOTE_KEY")
+    p = CONFIG_DIR / ".remote_key"
+    if not p.exists():
+        CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+        p.write_text(secrets.token_urlsafe(18))
+        p.chmod(0o600)
+    return p.read_text().strip()
+
+
+REMOTE_KEY = _remote_key() if REMOTE_URL else ""
+REMOTE_BASE = f"{REMOTE_URL}/k/{REMOTE_KEY}" if REMOTE_URL else ""
+# What .strm files point at: the remote address when set (works at home and away)
+STRM_BASE = REMOTE_BASE or PUBLIC_URL
+
+# Base for links inside playlists: the address the current request came in on
+_base = contextvars.ContextVar("tube_bridge_base", default="")
+
+
+def base() -> str:
+    return _base.get() or PUBLIC_URL
 
 # Video codecs to use for YouTube's separate video/audio streams, in order of preference.
 # avc1 (H.264) plays everywhere but YouTube only offers it up to 1080p.

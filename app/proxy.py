@@ -148,7 +148,7 @@ def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None, ex
     lid = _register(data)
     # ffmpeg >= 7.1 checks that segment URLs end in an extension matching their format
     name = "seg." + (ext or _ext(url, "ts")) if route == "seg" else "index.m3u8"
-    return f"{config.PUBLIC_URL}/{route}/{lid}/{name}"
+    return f"{config.base()}/{route}/{lid}/{name}"
 
 
 def decode(payload: str, sig: str) -> dict:

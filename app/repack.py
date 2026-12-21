@@ -144,7 +144,7 @@ def _header(target: int, init_url: str) -> list[str]:
 
 def video_playlist(lid: str, url: str, headers: dict, src: str, windows) -> tuple[str, float]:
     _, segs = _index(url, headers, src)
-    base = f"{config.PUBLIC_URL}/vid/{lid}"
+    base = f"{config.base()}/vid/{lid}"
     target = max(1, int(max(s[2] for s in segs) + 0.999))
     out, removed = _header(target, f"{base}/init.mp4"), 0.0
     for n, (start, (_, _, d)) in enumerate(zip(_starts(segs), segs)):
@@ -186,7 +186,7 @@ def _keep(a0: float, a1: float, windows) -> list[tuple[float, float]]:
 def audio_playlist(lid: str, url: str, headers: dict, windows) -> tuple[str, float]:
     """Audio with the cut windows removed exactly, as one continuous timeline."""
     _, segs = dash.index(url, headers)
-    base = f"{config.PUBLIC_URL}/aud/{lid}"
+    base = f"{config.base()}/aud/{lid}"
     target = max(1, int(max(s[2] for s in segs) + 0.999))
     out, removed = _header(target, f"{base}/init.mp4"), 0.0
     for n, (a0, (_, _, d)) in enumerate(zip(_starts(segs), segs)):

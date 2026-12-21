@@ -101,7 +101,7 @@ async function api(path, opts = {}) {
 async function load() {
   if (document.activeElement && document.activeElement.tagName === "SELECT") return;
   const s = await api("/api/state");
-  $("pub").textContent = `Streaming from ${s.public_url}`;
+  $("pub").textContent = `Streaming from ${s.public_url}` + (s.remote_url ? ` · away: ${s.remote_url}` : "");
 
   $("subs").innerHTML = s.subs.map(x => `
     <li>

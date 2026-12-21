@@ -11,6 +11,7 @@ from urllib.parse import urljoin
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
@@ -44,9 +45,9 @@ async def lifespan(app):
     if not config.FLOATPLANE_SAILS_SID:
         db.set_setting("fp_user", "")
     def fix_library():
-        links = library.update_stream_links(config.LIBRARY_DIR, config.PUBLIC_URL)
+        links = library.update_stream_links(config.LIBRARY_DIR, config.STRM_BASE)
         if links:
-            sync.note(f"Updated {links} stream link(s) to the .m3u8 format")
+            sync.note(f"Updated {links} stream link(s) to {'the remote address' if config.REMOTE_URL else 'the local address'}")
         changed = library.renumber_all(config.LIBRARY_DIR)
         if changed:
             sync.note(f"Fixed episode numbers in {changed} file(s)")
@@ -99,6 +100,52 @@ async def _trace(request: Request, call_next):
     return response
 
 
+PLAYBACK = ("/play/", "/seg/", "/hls/", "/dash/", "/vid/", "/vp9/", "/aud/")
+_home_ip = {"ip": None, "at": 0.0}
+
+
+def _public_ip():
+    """This server's public IPv4 address (cached), to recognise requests from home."""
+    if time.time() - _home_ip["at"] > 600:
+        try:
+            _home_ip["ip"] = httpx.get("https://api.ipify.org", timeout=5).text.strip()
+        except Exception:
+            pass
+        _home_ip["at"] = time.time()
+    return _home_ip["ip"]
+
+
+def _client_ip(request: Request) -> str:
+    return (request.headers.get("cf-connecting-ip")
+            or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
+            or (request.client.host if request.client else ""))
+
+
+@app.middleware("http")
+async def _remote_access(request: Request, call_next):
+    host = (request.headers.get("host") or "").split(":")[0].lower()
+    if not config.REMOTE_HOST or host != config.REMOTE_HOST:
+        return await call_next(request)
+    prefix = f"/k/{config.REMOTE_KEY}"
+    path = request.scope["path"]
+    inner = path[len(prefix):] if path.startswith(prefix + "/") else ""
+    if not inner.startswith(PLAYBACK):  # no key, or not a playback address: nothing to see
+        return Response("Not found", status_code=404)
+    if inner.startswith("/play/") and config.LAN_SHORTCUT:
+        ip = _client_ip(request)
+        home = await run_in_threadpool(_public_ip)
+        if ip and (ip == home or ip.startswith(("192.168.", "10.", "172.16.", "172.17.", "172.18.", "127."))):
+            q = f"?{request.url.query}" if request.url.query else ""
+            return RedirectResponse(f"{config.PUBLIC_URL}{inner}{q}", status_code=302)
+    request.scope["path"] = inner
+    request.scope["raw_path"] = inner.encode()
+    token = config._base.set(config.REMOTE_BASE)
+    try:
+        return await call_next(request)
+    finally:
+        config._base.reset(token)
+
+
 app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["GET", "HEAD", "OPTIONS"],
                    allow_headers=["*"], expose_headers=["Content-Length", "Content-Range", "Accept-Ranges"])
 
@@ -121,6 +168,7 @@ def state():
         "GROUP BY grp ORDER BY grp COLLATE NOCASE")]
     return {
         "public_url": config.PUBLIC_URL,
+        "remote_url": config.REMOTE_URL,
         "subs": subs,
         "floatplane": {"configured": bool(config.FLOATPLANE_SAILS_SID), "user": db.get_setting("fp_user"),
                        "error": db.get_setting("fp_error"), "shows": fp_shows},
@@ -376,7 +424,7 @@ def play_youtube(vid: str, request: Request):
     if not vid.endswith(".m3u8"):
         # old-style link (e.g. Jellyfin hasn't rescanned yet): players such as Infuse only
         # treat the stream as HLS when the address ends in .m3u8
-        return RedirectResponse(library.stream_link(config.PUBLIC_URL, "yt", vid), status_code=302)
+        return RedirectResponse(library.stream_link(config.base(), "yt", vid), status_code=302)
     vid = vid.removesuffix(".m3u8")  # .strm links end in .m3u8 so players know it's HLS
     if not re.fullmatch(r"[\w-]{11}", vid):
         raise HTTPException(400, "bad id")
@@ -402,7 +450,7 @@ def play_floatplane(vid: str, request: Request):
     if not vid.endswith(".m3u8"):
         # old-style link (e.g. Jellyfin hasn't rescanned yet): players such as Infuse only
         # treat the stream as HLS when the address ends in .m3u8
-        return RedirectResponse(library.stream_link(config.PUBLIC_URL, "fp", vid), status_code=302)
+        return RedirectResponse(library.stream_link(config.base(), "fp", vid), status_code=302)
     vid = vid.removesuffix(".m3u8")
     if not re.fullmatch(r"[\w-]{4,64}", vid):
         raise HTTPException(400, "bad id")

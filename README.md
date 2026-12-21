@@ -119,12 +119,27 @@ Episodes are numbered 1, 2, 3… in upload order within each year.
 - **SponsorBlock:** when you press play, tube-bridge looks up the video's SponsorBlock segments and removes those parts from the stream. Infuse never sees them, so no skip button or plugin is needed. Cuts are accurate to a few seconds, because streams come in short chunks. The lookup is private: only a 4-character hash prefix is sent, never the video ID. SponsorBlock applies to YouTube only. It doesn't cover Floatplane, and it doesn't apply in the rare cases where YouTube offers no HLS stream.
 - Resolved links are cached for an hour. When a link expires, tube-bridge resolves it again.
 
+## Remote access
+
+`PUBLIC_URL` is a home-network address, so on its own, streams only work at home. To watch away from home, give tube-bridge a public https address, for example a second hostname on the Cloudflare tunnel you use for Jellyfin, pointing at `http://<server>:8484`. Then set it in `.env`:
+
+```
+REMOTE_URL=https://tube.example.com
+```
+
+On restart, tube-bridge rewrites the `.strm` files to use that address, so the same files work everywhere. To make sure Jellyfin picks them up, run *Scan All Libraries* afterwards.
+
+- **Only playback is public.** On the public address, the web UI, the API and the diagnostics return 404.
+- **A secret key protects playback links.** Every public link contains a key, generated into `config/.remote_key`, so strangers can't stream through your server. Your paid Floatplane videos stay yours.
+- **Home traffic stays home.** A request through the public address that comes from your own home connection is redirected to `PUBLIC_URL`, so at-home video doesn't go out to the internet and back. Set `LAN_SHORTCUT=false` to turn this off.
+- **Don't put a login page in front of the public address**, such as Cloudflare Access. Infuse can't get past it; the key already protects the links.
+
 ## Troubleshooting
 
 - **YouTube suddenly won't play:** restart the container. yt-dlp updates itself every day at midnight and on every start, because YouTube changes often. After a midnight update that installs a new version, tube-bridge waits for any running sync to finish, then restarts itself so the new version loads. This relies on `restart: unless-stopped` in `docker-compose.yml`.
 - **Floatplane shows an error:** the cookie has expired. Paste a fresh one into `.env` and restart.
 - **Descriptions or thumbnails are missing in Jellyfin:** confirm the online metadata fetchers are off and Nfo is on. Then choose *Refresh metadata → Replace all metadata* on the library.
-- **Video won't play away from home:** `PUBLIC_URL` is a LAN address. Use something you can reach remotely, such as Tailscale.
+- **Video won't play away from home:** set `REMOTE_URL` (see *Remote access*).
 - The web UI log shows each sync. For full detail, run `docker logs tube-bridge`.
 
 ## Project layout
