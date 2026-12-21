@@ -79,7 +79,8 @@ def video_info(vid: str) -> dict:
 
 
 PERMANENT = ("private video", "members", "has been removed", "terminated", "no longer available",
-             "copyright", "not available in your country")
+             "copyright", "not available in your country", "blocked due to", "claimed content",
+             "video unavailable. this video is not available")
 
 
 def is_permanent_error(msg: str) -> bool:
