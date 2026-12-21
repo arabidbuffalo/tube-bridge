@@ -1,13 +1,11 @@
-"""YouTube VP9 (WebM) as HLS.
+"""Index reader for YouTube's VP9 (WebM) files.
 
 HLS can't carry WebM, so for VP9 we read the WebM file's index (the Cues element at the
-start of YouTube's DASH files: every cluster's position and start time) and serve each
-cluster as an fMP4 fragment, repackaged on request with `ffmpeg -c copy` (no re-encoding).
-The init segment (ftyp+moov) comes from repackaging the first cluster.
+start of YouTube's DASH files: every cluster's position and start time); repack.py then
+serves each cluster as an fMP4 fragment (`ffmpeg -c copy`, no re-encoding).
 """
 import logging
 import struct
-import subprocess
 import threading
 import time
 
@@ -21,7 +19,6 @@ TIMECODE_SCALE, DURATION = 0x2AD7B1, 0x4489
 CUE_POINT, CUE_TIME, CUE_TRACK_POSITIONS, CUE_CLUSTER_POSITION = 0xBB, 0xB3, 0xB7, 0xF1
 
 _cache: dict = {}
-_init_cache: dict = {}
 _lock = threading.Lock()
 
 
@@ -135,94 +132,3 @@ def index(url: str, headers: dict):
         _cache[url] = (now + config.STREAM_CACHE_SECONDS, result)
     return result
 
-
-def _boxes(b: bytes):
-    i = 0
-    while i + 8 <= len(b):
-        size, typ = struct.unpack(">I4s", b[i:i + 8])
-        if size == 1:
-            size = struct.unpack(">Q", b[i + 8:i + 16])[0]
-        elif size == 0:
-            size = len(b) - i
-        yield typ, b[i:i + size]
-        i += size
-
-
-def _remux(webm_bytes: bytes) -> bytes:
-    cmd = ["ffmpeg", "-hide_banner", "-loglevel", "error", "-f", "webm", "-i", "pipe:0",
-           "-map", "0:v:0", "-c", "copy", "-copyts", "-video_track_timescale", "1000",
-           "-f", "mp4", "-movflags", "+frag_keyframe+empty_moov+default_base_moof+skip_trailer", "pipe:1"]
-    p = subprocess.run(cmd, input=webm_bytes, capture_output=True, timeout=60)
-    if p.returncode != 0 or not p.stdout:
-        raise RuntimeError("repackaging failed: " + p.stderr.decode(errors="replace").strip()[:200])
-    return p.stdout
-
-
-def _cluster(url, headers, n):
-    init_len, segs = index(url, headers)
-    off, size, _ = segs[n]
-    head = dash._fetch(url, headers, 0, init_len - 1)
-    body = dash._fetch(url, headers, off, off + size - 1)
-    return head + body
-
-
-def init_segment(url: str, headers: dict) -> bytes:
-    with _lock:
-        hit = _init_cache.get(url)
-    if hit:
-        return hit
-    out = _remux(_cluster(url, headers, 0))
-    init = b"".join(box for typ, box in _boxes(out) if typ in (b"ftyp", b"moov"))
-    with _lock:
-        _init_cache[url] = init
-    return init
-
-
-def _start_ms(url: str, headers: dict, n: int) -> int:
-    _, segs = index(url, headers)
-    return round(sum(s[2] for s in segs[:n]) * 1000)
-
-
-def media_segment(url: str, headers: dict, n: int) -> bytes:
-    """One cluster as fMP4 fragment(s), stamped with its real position in the video.
-    ffmpeg restarts the clock at 0 for every chunk it repackages, so the decode time
-    (tfdt, in the 1000/s timescale we ask for) and fragment numbers are rewritten here."""
-    out = _remux(_cluster(url, headers, n))
-    start = _start_ms(url, headers, n)
-    frags, first_tfdt = [], None
-    for typ, box in _boxes(out):
-        if typ not in (b"moof", b"mdat"):
-            continue
-        if typ == b"moof":
-            box = bytearray(box)
-            k = box.find(b"mfhd")
-            if k > 0:
-                box[k + 8:k + 12] = struct.pack(">I", n + 1)
-            k = box.find(b"tfdt")
-            if k > 0:
-                version = box[k + 4]
-                fmt, width = (">Q", 8) if version == 1 else (">I", 4)
-                old = struct.unpack(fmt, box[k + 8:k + 8 + width])[0]
-                if first_tfdt is None:
-                    first_tfdt = old
-                new = start + (old - first_tfdt)
-                if version == 0 and new >= 1 << 32:
-                    raise RuntimeError("timestamp overflow")
-                box[k + 8:k + 8 + width] = struct.pack(fmt, new)
-            box = bytes(box)
-        frags.append(box)
-    if not frags:
-        raise RuntimeError("repackaging produced no video")
-    return b"".join(frags)
-
-
-def media_playlist(lid: str, url: str, headers: dict) -> str:
-    _, segs = index(url, headers)
-    base = f"{config.PUBLIC_URL}/vp9/{lid}"
-    target = max(1, int(max(s[2] for s in segs) + 0.999))
-    out = ["#EXTM3U", "#EXT-X-VERSION:7", f"#EXT-X-TARGETDURATION:{target}", "#EXT-X-PLAYLIST-TYPE:VOD",
-           "#EXT-X-MEDIA-SEQUENCE:0", "#EXT-X-INDEPENDENT-SEGMENTS", f'#EXT-X-MAP:URI="{base}/init.mp4"']
-    for n, (_, _, secs) in enumerate(segs):
-        out += [f"#EXTINF:{secs:.3f},", f"{base}/{n}.mp4"]
-    out.append("#EXT-X-ENDLIST")
-    return "\n".join(out) + "\n"

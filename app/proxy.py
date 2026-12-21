@@ -130,7 +130,7 @@ def lookup(lid: str) -> dict:
     return hit[1]
 
 
-def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None, exact=False) -> str:
+def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None, exact=False, src=None) -> str:
     """Public URL that relays `url`: route 'hls' (sub-playlist), 'seg' (media bytes) or 'dash'
     (fragmented MP4 turned into an HLS playlist). `skip` carries SponsorBlock ranges along."""
     data = {"u": url, "h": headers}
@@ -143,6 +143,8 @@ def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None, ex
     route = route or ("hls" if is_playlist(url) else "seg")
     if route == "dash" and ext:
         data["x"] = ext
+    if src:
+        data["src"] = src
     lid = _register(data)
     # ffmpeg >= 7.1 checks that segment URLs end in an extension matching their format
     name = "seg." + (ext or _ext(url, "ts")) if route == "seg" else "index.m3u8"

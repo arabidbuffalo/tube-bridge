@@ -173,11 +173,12 @@ def media_playlist(url: str, headers: dict, ext: str = "mp4") -> str:
 def master_playlist(video: dict, audio: dict, headers: dict, skip=None, exact=False) -> str:
     vh = proxy.clean_headers(video.get("headers") or headers)
     ah = proxy.clean_headers(audio.get("headers") or headers)
-    vroute = "vp9" if video.get("ext") == "webm" else "dash"  # WebM chunks get repackaged to fMP4
-    vlink = proxy.link(video["url"], vh, skip=skip, route=vroute, ext="mp4", exact=exact)
-    # with cuts, audio goes through repack.py so it's trimmed at exactly the video's cut points
-    alink = proxy.link(audio["url"], ah, skip=skip, route="aud" if (skip and exact) else "dash",
-                       ext="m4a", exact=exact)
+    cuts = bool(skip and exact)
+    src = "webm" if video.get("ext") == "webm" else "mp4"
+    # repackaged (continuous timeline) when there are cuts, and always for WebM/VP9
+    vroute = "vid" if (cuts or src == "webm") else "dash"
+    vlink = proxy.link(video["url"], vh, skip=skip, route=vroute, ext="mp4", exact=exact, src=src)
+    alink = proxy.link(audio["url"], ah, skip=skip, route="aud" if cuts else "dash", ext="m4a", exact=exact)
     bw = int(((video.get("tbr") or 2500) + (audio.get("abr") or 128)) * 1000)
     vcodec = "vp09.00.50.08" if video["vcodec"] == "vp9" else video["vcodec"]
     attrs = [f"BANDWIDTH={bw}", f'CODECS="{vcodec},{audio["acodec"]}"', 'AUDIO="aud"']

@@ -107,7 +107,7 @@ def _slim(f: dict, headers: dict) -> dict:
     return d
 
 
-def pick_stream(info: dict, max_h: int) -> dict:
+def pick_stream(info: dict, max_h: int, prefer_dash: bool = False) -> dict:
     """Picks how to play a video, best option first:
     1. ready-made HLS with audio+video together (signed-in sessions only, since mid-2026)
     2. an HLS master playlist with separate audio
@@ -121,6 +121,14 @@ def pick_stream(info: dict, max_h: int) -> dict:
         if ok:
             return max(ok, key=lambda f: ((f.get("height") or 0), f.get("tbr") or 0))
         return min(cands, key=lambda f: f.get("height") or 0) if cands else None
+
+    if prefer_dash:  # SponsorBlock cuts need the separate files (their timeline can be rewritten)
+        try:
+            r = pick_stream({**info, "formats": [f for f in fmts if not str(f.get("protocol", "")).startswith("m3u8")]}, max_h)
+            if r["kind"] == "dash":
+                return r
+        except RuntimeError:
+            pass
 
     hls = [f for f in fmts if str(f.get("protocol", "")).startswith("m3u8")]
     muxed = [f for f in hls if _has(f.get("vcodec")) and _has(f.get("acodec"))]
@@ -179,9 +187,9 @@ def pick_stream(info: dict, max_h: int) -> dict:
     raise RuntimeError("no playable format found")
 
 
-def resolve_stream(vid: str, max_h: int) -> dict:
+def resolve_stream(vid: str, max_h: int, prefer_dash: bool = False) -> dict:
     info = video_info(vid)
-    r = pick_stream(info, max_h)
+    r = pick_stream(info, max_h, prefer_dash)
     # latest time any format becomes usable (YouTube makes links wait out the pre-roll ad)
     r["available_at"] = max((f.get("available_at") or 0) for f in (info.get("formats") or [{}]))
     return r

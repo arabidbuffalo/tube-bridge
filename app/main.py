@@ -29,7 +29,7 @@ class _QuietRelay(logging.Filter):
     """Hide successful access-log lines for relayed chunks and the UI's status polling (errors still show)."""
     def filter(self, record):
         msg = record.getMessage()
-        noisy = any(x in msg for x in ('/seg', '/hls', '/dash', '/vp9', '/aud', '"GET /api/state', '"GET /health'))
+        noisy = any(x in msg for x in ('/seg', '/hls', '/dash', '/vp9', '/vid', '/aud', '"GET /api/state', '"GET /health'))
         ok = any(x in msg for x in ('" 200', '" 206', '" 304'))
         return not (noisy and ok)
 
@@ -83,7 +83,7 @@ _trace_log()
 
 @app.middleware("http")
 async def _trace(request: Request, call_next):
-    if not config.LOG_RELAY or not request.url.path.startswith(("/play", "/seg", "/hls", "/dash", "/vp9", "/aud")):
+    if not config.LOG_RELAY or not request.url.path.startswith(("/play", "/seg", "/hls", "/dash", "/vp9", "/vid", "/aud")):
         return await call_next(request)
     started = time.time()
     try:
@@ -367,9 +367,10 @@ def play_youtube(vid: str, request: Request):
     max_h = youtube_height_for(vid)
 
     def resolve():
-        r = yt.resolve_stream(vid, max_h)
+        skip = sponsorblock.skip_ranges(vid)
+        r = yt.resolve_stream(vid, max_h, prefer_dash=bool(skip))
         if r["kind"] in ("hls", "dash"):
-            r["skip"] = sponsorblock.skip_ranges(vid)
+            r["skip"] = skip
         # YouTube's links only start working after the pre-roll ad time; yt-dlp waits too
         wait = (r.get("available_at") or 0) - time.time()
         if wait > 0:
@@ -443,21 +444,22 @@ def _relay_playlist(d: dict, request: Request):
 def relay_audio(lid: str, name: str, request: Request):
     d = proxy.lookup(lid)
     h = proxy.upstream_headers(d)
+    windows = d.get("k") or []
     try:
         if name == "index.m3u8":
-            text, removed = repack.playlist(lid, d["u"], h, d.get("k") or [])
+            text, removed = repack.audio_playlist(lid, d["u"], h, windows)
             if removed:
                 log.info("SponsorBlock: cut %.1fs of audio to match the video", removed)
             return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
         if name == "init.mp4":
-            return Response(repack.init_segment(d["u"], h), media_type="audio/mp4")
+            return Response(repack.init_segment(d["u"], h, "a"), media_type="audio/mp4")
         m = re.fullmatch(r"(\d+)(?:_(\d+)_(\d+)_(\d*))?\.m4a", name)
         if not m:
             raise HTTPException(404, "not found")
         n, piece = int(m.group(1)), int(m.group(2) or 0)
         start = int(m.group(3)) if m.group(3) else None
         end = int(m.group(4)) if m.group(4) else None
-        return Response(repack.segment(d["u"], h, n, piece, start, end), media_type="audio/mp4")
+        return Response(repack.audio_segment(d["u"], h, n, piece, start, end, windows), media_type="audio/mp4")
     except HTTPException:
         raise
     except Exception as e:
@@ -465,25 +467,30 @@ def relay_audio(lid: str, name: str, request: Request):
         raise HTTPException(502, f"audio repackaging failed: {e}")
 
 
+@app.api_route("/vid/{lid}/{name}", methods=["GET", "HEAD"])
 @app.api_route("/vp9/{lid}/{name}", methods=["GET", "HEAD"])
-def relay_vp9(lid: str, name: str, request: Request):
+def relay_video(lid: str, name: str, request: Request):
     d = proxy.lookup(lid)
     h = proxy.upstream_headers(d)
+    src = d.get("src") or "mp4"
+    windows = d.get("k") or []
     try:
         if name == "index.m3u8":
-            text = _cut(webm.media_playlist(lid, d["u"], h), d.get("k"), "stream", exact=bool(d.get("kx")))
+            text, removed = repack.video_playlist(lid, d["u"], h, src, windows)
+            if removed:
+                log.info("SponsorBlock: cut %.1fs of video", removed)
             return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
         if name == "init.mp4":
-            return Response(webm.init_segment(d["u"], h), media_type="video/mp4")
+            return Response(repack.init_segment(d["u"], h, "v", src), media_type="video/mp4")
         n = name.removesuffix(".mp4")
         if not n.isdigit():
             raise HTTPException(404, "not found")
-        return Response(webm.media_segment(d["u"], h, int(n)), media_type="video/mp4")
+        return Response(repack.video_segment(d["u"], h, src, int(n), windows), media_type="video/mp4")
     except HTTPException:
         raise
     except Exception as e:
-        log.warning("VP9 %s failed: %s", name, e)
-        raise HTTPException(502, f"VP9 repackaging failed: {e}")
+        log.warning("video %s failed: %s", name, e)
+        raise HTTPException(502, f"video repackaging failed: {e}")
 
 
 @app.api_route("/dash/{lid}/{name}", methods=["GET", "HEAD"])
