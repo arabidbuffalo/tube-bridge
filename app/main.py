@@ -16,7 +16,7 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import config, dash, db, debug, library, proxy, repack, sponsorblock, sync, updater, webm
+from . import config, dash, db, debug, library, proxy, repack, sponsorblock, sync, updater
 from . import floatplane as fp
 from . import youtube as yt
 

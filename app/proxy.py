@@ -15,7 +15,7 @@ import os
 import re
 import threading
 import time
-from urllib.parse import parse_qs, urlencode, urlparse
+from urllib.parse import parse_qs, urlparse
 
 import httpx
 from fastapi import HTTPException, Request
