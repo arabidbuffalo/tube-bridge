@@ -116,9 +116,11 @@ def _public_ip():
 
 
 def _client_ip(request: Request) -> str:
+    """The viewer's real address as reported by the tunnel/proxy ('' if it didn't say).
+    The connection itself always comes from the proxy, so it can't be used."""
     return (request.headers.get("cf-connecting-ip")
-            or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip()
-            or (request.client.host if request.client else ""))
+            or (request.headers.get("x-real-ip") or "").strip()
+            or (request.headers.get("x-forwarded-for") or "").split(",")[0].strip())
 
 
 @app.middleware("http")
@@ -134,9 +136,13 @@ async def _remote_access(request: Request, call_next):
     if inner.startswith("/play/") and config.LAN_SHORTCUT:
         ip = _client_ip(request)
         home = await run_in_threadpool(_public_ip)
-        if ip and (ip == home or ip.startswith(("192.168.", "10.", "172.16.", "172.17.", "172.18.", "127."))):
+        # only when the proxy says the viewer is on our own internet connection
+        if ip and home and ip == home:
+            log.info("remote play from home (%s): sending to the local address", ip)
             q = f"?{request.url.query}" if request.url.query else ""
             return RedirectResponse(f"{config.PUBLIC_URL}{inner}{q}", status_code=302)
+        log.info("remote play from %s (home is %s): streaming through %s", ip or "unknown", home or "unknown",
+                 config.REMOTE_URL)
     request.scope["path"] = inner
     request.scope["raw_path"] = inner.encode()
     token = config._base.set(config.REMOTE_BASE)
