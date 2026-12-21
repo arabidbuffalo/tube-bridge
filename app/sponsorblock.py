@@ -85,6 +85,24 @@ def align(ranges, tracks, tol: float = 0.3):
     return merged
 
 
+def video_windows(ranges, durations) -> list[tuple[float, float]]:
+    """Cut windows on the video's own chunk boundaries: chunks at least half inside a skip
+    range are cut, merged into contiguous windows. Audio is then trimmed to match exactly."""
+    if not ranges or not durations:
+        return []
+    bounds = _bounds(durations)
+    windows = []
+    for i, d in enumerate(durations):
+        start, end = bounds[i], bounds[i + 1]
+        overlap = sum(max(0.0, min(end, b) - max(start, a)) for a, b in ranges)
+        if d > 0 and overlap >= d / 2:
+            if windows and abs(windows[-1][1] - start) < 1e-6:
+                windows[-1] = (windows[-1][0], end)
+            else:
+                windows.append((start, end))
+    return windows
+
+
 def cut_playlist(text: str, ranges, exact: bool = False, tol: float = 0.3) -> tuple[str, float]:
     """Drops media segments inside skip ranges.
     Default: segments at least half inside a range (accurate to about one segment).

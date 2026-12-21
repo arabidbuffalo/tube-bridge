@@ -175,7 +175,9 @@ def master_playlist(video: dict, audio: dict, headers: dict, skip=None, exact=Fa
     ah = proxy.clean_headers(audio.get("headers") or headers)
     vroute = "vp9" if video.get("ext") == "webm" else "dash"  # WebM chunks get repackaged to fMP4
     vlink = proxy.link(video["url"], vh, skip=skip, route=vroute, ext="mp4", exact=exact)
-    alink = proxy.link(audio["url"], ah, skip=skip, route="dash", ext="m4a", exact=exact)
+    # with cuts, audio goes through repack.py so it's trimmed at exactly the video's cut points
+    alink = proxy.link(audio["url"], ah, skip=skip, route="aud" if (skip and exact) else "dash",
+                       ext="m4a", exact=exact)
     bw = int(((video.get("tbr") or 2500) + (audio.get("abr") or 128)) * 1000)
     vcodec = "vp09.00.50.08" if video["vcodec"] == "vp9" else video["vcodec"]
     attrs = [f"BANDWIDTH={bw}", f'CODECS="{vcodec},{audio["acodec"]}"', 'AUDIO="aud"']
