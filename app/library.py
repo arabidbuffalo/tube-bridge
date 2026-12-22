@@ -57,9 +57,11 @@ def write_show(root: Path, show: str, *, plot="", poster_url=None, fanart_url=No
 
 
 def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: datetime,
-                  runtime_s, stream_url, thumb_url, studio, file_title=None) -> Path:
+                  runtime_s, stream_url, thumb_url, studio, file_title=None, number=None) -> Path:
     """Writes the .strm, its NFO (title + description shown in Jellyfin/Infuse) and thumbnail.
-    Episode numbers are placeholders until renumber() orders the season by date."""
+    Episode numbers are placeholders until renumber() orders the season by date, unless a
+    fixed `number` is given. That also goes in the file name (S2026E101) instead of the date:
+    Jellyfin merges files with the same date in their name into versions of one episode."""
     sdir = show_dir / f"Season {published.year}"
     if not sdir.exists():
         sdir.mkdir(parents=True)
@@ -72,6 +74,9 @@ def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: date
     # number it by date among the season's episodes right away (Jellyfin may read it immediately)
     names = sorted({p.stem for p in sdir.glob("*.nfo") if p.name != "season.nfo"} | {base})
     episode = names.index(base) + 1
+    if number:
+        episode = number
+        base = f"{safe(show_dir.name)} S{published.year}E{number} - {safe(file_title or title, 100)} [{uid}]"
     (sdir / f"{base}.strm").write_text(stream_url + "\n", encoding="utf-8")
     runtime = f"  <runtime>{max(1, round(runtime_s / 60))}</runtime>\n" if runtime_s else ""
     (sdir / f"{base}.nfo").write_text(
@@ -87,12 +92,19 @@ def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: date
 
 
 _EP = re.compile(r"<episode>\d+</episode>")
+_FIXED = re.compile(r"^(?!\d{4}-\d\d-\d\d_).* S\d{4}E(\d+) - ")
+
+
+def fixed_number(path) -> int | None:
+    """The permanent episode number in a file name, if it has one."""
+    m = _FIXED.match(Path(path).name)
+    return int(m.group(1)) if m else None
 
 
 def renumber(season_dir: Path) -> int:
     """Numbers a season's episodes 1..N, oldest first (file names start with date+time).
     Returns how many NFO files changed."""
-    nfos = sorted(p for p in season_dir.glob("*.nfo") if p.name != "season.nfo")
+    nfos = sorted(p for p in season_dir.glob("*.nfo") if p.name != "season.nfo" and not fixed_number(p))
     changed = 0
     for i, p in enumerate(nfos, 1):
         text = p.read_text(encoding="utf-8")

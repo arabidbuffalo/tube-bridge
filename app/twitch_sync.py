@@ -96,6 +96,13 @@ def _live_show() -> Path:
                               studio="Twitch", uid_type="twitch", uid="tube-bridge-live")
 
 
+def _next_number() -> int:
+    """A new episode number for every stream, never used again: Jellyfin ties watch progress to it."""
+    n = int(db.get_setting("tw_live_number") or 100) + 1
+    db.set_setting("tw_live_number", n)
+    return n
+
+
 def _update_live_show() -> bool:
     """The Twitch Live show exists while you have channels, and is grey when nobody is live."""
     chans = channels()
@@ -134,7 +141,8 @@ def _apply_live(ch, stream) -> bool:
     else:
         _offline.pop(ch["login"], None)
         old = Path(ch["live_path"]) if ch["live_path"] else None
-        same = ch["live_id"] == stream["id"] and old and old.exists() and old.is_relative_to(live_dir())
+        same = ch["live_id"] == stream["id"] and old and old.exists() and old.is_relative_to(live_dir()) \
+            and library.fixed_number(old)
         if not same or ch["live_title"] != stream["title"]:
             if old:
                 season = library.remove_episode(str(old))
@@ -145,7 +153,7 @@ def _apply_live(ch, stream) -> bool:
                    f".\n\n{stream['title']}\n\nStarted {started:%B %-d at %-I:%M %p}."
             path = library.write_episode(
                 _live_show(), uid_type="twitch", uid=f"live-{stream['id']}", title=f"🔴 {ch['name']}: {stream['title']}",
-                file_title=f"{ch['name']} live", plot=plot, published=started, runtime_s=None,
+                file_title=f"{ch['name']} live", number=library.fixed_number(old) if same else _next_number(), plot=plot, published=started, runtime_s=None,
                 stream_url=library.stream_link(config.STRM_BASE, "twlive", ch["login"]),
                 thumb_url=tw.live_thumb(ch["login"]), studio="Twitch")
             _tidy(path.parent)
