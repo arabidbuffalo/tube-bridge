@@ -9,6 +9,7 @@ import httpx
 
 from . import config, db, library, sponsorblock
 from . import floatplane as fp
+from . import patreon as pt
 from . import youtube as yt
 
 log = logging.getLogger("sync")
@@ -40,7 +41,7 @@ def run_sync() -> bool:
         note("Sync started")
         touched: set = set()
         sweep_watched(touched)
-        added = sync_youtube(touched) + sync_floatplane(touched)
+        added = sync_youtube(touched) + sync_floatplane(touched) + sync_patreon(touched)
         removed_any = None in touched
         touched.discard(None)
         renumbered = sum(library.renumber(d) for d in touched if d.exists())
@@ -61,7 +62,7 @@ def _known(source):
     """Ids already handled. Videos skipped by a setting ('skip:short' etc.) only count while
     that setting is on, so turning it off brings them in at the next sync."""
     active = {"skip:short": config.YT_SKIP_SHORTS, "skip:live": config.YT_SKIP_LIVE,
-              "skip:fplive": config.FLOATPLANE_SKIP_LIVE}
+              "skip:fplive": config.FLOATPLANE_SKIP_LIVE, "skip:ptlive": config.PATREON_SKIP_LIVE}
     return {r["item_id"] for r in db.q("SELECT item_id, path FROM items WHERE source=?", (source,))
             if not (r["path"] or "").startswith("skip:") or active.get(r["path"], True)}
 
@@ -214,6 +215,60 @@ def sync_floatplane(touched: set) -> int:
                  + (f", left out {creator_skipped} live stream recording(s)" if creator_skipped else ""))
         except Exception as e:
             note(f"Floatplane creator {cid}: {e}")
+    return added
+
+
+def sync_patreon(touched: set) -> int:
+    if not config.PATREON_SESSION_ID:
+        return 0
+    known, added = _known("pt"), 0
+    root = config.LIBRARY_DIR / "patreon"
+    client = pt.Client(config.PATREON_SESSION_ID)
+    try:
+        db.set_setting("pt_user", client.me())
+        campaigns = client.campaigns()
+        db.set_setting("pt_error", "" if campaigns else "No memberships found")
+    except Exception as e:
+        db.set_setting("pt_error", str(e))
+        note(f"Patreon: {e}")
+        return 0
+    for c in campaigns:
+        try:
+            new_added = skipped = 0
+            posts = [p for p in client.video_posts(c["id"], config.BACKFILL) if p["id"] not in known]
+            show_dir = None
+            for post in sorted(posts, key=lambda p: p.get("published_at") or ""):  # oldest first
+                if config.PATREON_SKIP_LIVE and pt.is_live_recording(post):
+                    db.q("INSERT OR REPLACE INTO items(source,item_id,grp,path) VALUES('pt',?,?,'skip:ptlive')",
+                         (post["id"], c["name"]))
+                    known.add(post["id"])
+                    skipped += 1
+                    continue
+                try:
+                    info = pt.post_info(post["id"])  # length + checks that it really plays
+                except Exception as e:
+                    note(f"  Patreon post {post['id']} skipped: {str(e)[:140]}")
+                    continue
+                if show_dir is None:
+                    show_dir = library.write_show(root, c["name"], plot=c["summary"], poster_url=c["avatar"],
+                                                  fanart_url=c["cover"], studio="Patreon",
+                                                  uid_type="patreon", uid=c["id"])
+                pub = pt.parse_date(post["published_at"])
+                path = library.write_episode(
+                    show_dir, uid_type="patreon", uid=post["id"], title=(post.get("title") or post["id"]).strip(),
+                    plot=pt.html_to_text(post.get("content") or post.get("teaser_text")), published=pub,
+                    runtime_s=info.get("duration"), stream_url=library.stream_link(config.STRM_BASE, "pt", post["id"]),
+                    thumb_url=pt.thumb(post) or info.get("thumbnail"), studio="Patreon")
+                touched.add(path.parent)
+                db.q("INSERT OR REPLACE INTO items(source,item_id,grp,path,published) VALUES('pt',?,?,?,?)",
+                     (post["id"], c["name"], str(path), pub.isoformat()))
+                known.add(post["id"])
+                added += 1
+                new_added += 1
+            note(f"Patreon {c['name']}: {new_added} new video(s)"
+                 + (f", left out {skipped} live stream recording(s)" if skipped else ""))
+        except Exception as e:
+            note(f"Patreon {c.get('name', c['id'])}: {e}")
     return added
 
 

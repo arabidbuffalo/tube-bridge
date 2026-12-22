@@ -12,6 +12,7 @@ Each video becomes a tiny `.strm` file plus metadata (title, description, air da
 - 📝 **Real metadata.** Titles, full video descriptions, air dates, runtimes, thumbnails, channel posters and banners, all from NFO files. No Jellyfin plugin is needed.
 - ⚡ **Streams on demand.** Nothing is downloaded. Links are resolved when you press play and cached for an hour.
 - ✂️ **SponsorBlock built in.** Sponsor segments are cut out of YouTube streams before they reach your player, so they work in Infuse with no skip button. Lookups are privacy-preserving.
+- 🎨 **Patreon support.** Every creator you're a member of, one show per creator. Patreon-hosted, YouTube and Vimeo video posts all play, and embedded YouTube videos get SponsorBlock.
 - 🛩️ **Floatplane support.** Every creator you subscribe to is added automatically, using your login cookie.
 - 🔄 **Hands-off.** It checks for new videos on a schedule, can tell Jellyfin to rescan right away, and updates yt-dlp every night.
 - 🧛 **Simple web UI** in the Dracula theme for adding and removing YouTube channels, with a resolution limit per channel.
@@ -56,6 +57,9 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 |---|---|
 | `PUBLIC_URL` | **Required.** Your server's LAN address, e.g. `http://192.168.1.50:8484`. The Apple TV must be able to reach it. |
 | `FLOATPLANE_SAILS_SID` | Floatplane login cookie (see below). |
+| `PATREON_SESSION_ID` | Patreon login cookie (`session_id`). Every creator you're a member of becomes a show in a **Patreon** library. |
+| `PATREON_SKIP_LIVE` | Leave out Patreon live-stream recordings (default `true`). |
+| `PATREON_CREATORS` | Optional extra creators by campaign id, comma-separated, for creators you follow without a membership. |
 | `YOUTUBE_COOKIES` / `YOUTUBE_COOKIES_FILE` | Optional. Needed only for members-only or age-restricted videos. |
 | `MAX_HEIGHT` | Highest quality to stream (default `1080`). |
 | `YT_MAX_HEIGHT` | Optional lower limit for YouTube only, e.g. `1440` while Floatplane stays at `MAX_HEIGHT` (default `0`, no extra limit). Each channel can override it in the web UI, up to `MAX_HEIGHT`. |
@@ -88,6 +92,7 @@ tube-bridge writes standard `.nfo` metadata files. Jellyfin's built-in NFO reade
 2. Add two libraries with content type **Shows**:
    - **YouTube** → `/media/tube-bridge/youtube`
    - **Floatplane** → `/media/tube-bridge/floatplane`
+   - **Patreon** → `/media/tube-bridge/patreon`, if you use Patreon
 3. In each library's settings:
    - Under *Metadata downloaders* and *Image fetchers*, **uncheck everything** (TheMovieDb, TheTVDB, OMDb, …).
    - Under *Metadata readers*, keep **Nfo** checked.

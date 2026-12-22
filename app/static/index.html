@@ -77,6 +77,12 @@
   </section>
 
   <section>
+    <h2>Patreon</h2>
+    <div class="status" id="ptStatus"></div>
+    <ul id="ptShows"></ul>
+  </section>
+
+  <section>
     <h2>Status</h2>
     <div id="settings"></div>
     <div class="row" style="margin-top:8px">
@@ -127,6 +133,14 @@ async function load() {
       ? `<div>${dot("red")}${esc(f.error)}</div>`
       : `<div>${dot("green")}${f.user ? "Connected as " + esc(f.user) : "Configured, checking on next sync"}</div>`;
   $("fpShows").innerHTML = f.shows.map(x => `<li><div class="meta"><div class="name">${esc(x.name)}</div><div class="small">${x.count} videos</div></div></li>`).join("");
+
+  const pt = s.patreon;
+  $("ptStatus").innerHTML = !pt.configured
+    ? `<div>${dot("comment")}Not configured: set <code>PATREON_SESSION_ID</code> in <code>.env</code></div>`
+    : pt.error
+      ? `<div>${dot("red")}${esc(pt.error)}</div>`
+      : `<div>${dot("green")}${pt.user ? "Connected as " + esc(pt.user) : "Configured, checking on next sync"}</div>`;
+  $("ptShows").innerHTML = pt.shows.map(x => `<li><div class="meta"><div class="name">${esc(x.name)}</div><div class="small">${x.count} videos</div></div></li>`).join("");
 
   const st = s.settings;
   $("settings").innerHTML =

@@ -16,6 +16,7 @@ import yt_dlp
 
 from . import config, dash, proxy
 from . import floatplane as fp
+from . import patreon as pt
 from . import youtube as yt
 
 
@@ -162,4 +163,35 @@ def floatplane_report(vid: str) -> str:
         out.append(f"\nfirst chunk: {_short(surl)}")
         _try("chunk, no login", surl, h, out, rng=None)
         _try("chunk, with login", surl, {**h, **proxy._auth_headers({'a': 'fp'}, surl)}, out, rng=None)
+    return "\n".join(out) + "\n"
+
+
+def patreon_report(pid: str) -> str:
+    out = [f"tube-bridge Patreon diagnostics for post {pid}", f"session cookie set: {bool(config.PATREON_SESSION_ID)}", ""]
+    if not config.PATREON_SESSION_ID:
+        return "\n".join(out + ["PATREON_SESSION_ID is not set"])
+    c = pt.Client(config.PATREON_SESSION_ID)
+    try:
+        out.append(f"logged in as: {c.me()}")
+        camps = c.campaigns()
+        out.append(f"memberships found: {len(camps)} – " + ", ".join(x["name"] for x in camps[:12]))
+    except Exception as e:
+        out.append(f"account lookup failed: {e}")
+    try:
+        info = pt.post_info(pid)
+    except Exception as e:
+        return "\n".join(out + [f"yt-dlp couldn't read the post: {str(e)[:400]}"])
+    out.append(f"post handled by: {info.get('extractor_key')}  title: {info.get('title')}  length: {info.get('duration')}s")
+    ytid = pt.youtube_id(info)
+    if ytid:
+        return "\n".join(out + [f"embedded YouTube video {ytid}: see /debug/yt/{ytid}"]) + "\n"
+    fmts = info.get("formats") or []
+    out.append(f"formats: {len(fmts)}  " + ", ".join(sorted({str(f.get('protocol')) for f in fmts})))
+    try:
+        r = yt.pick_stream(info, config.MAX_HEIGHT)
+        out.append(f"chosen: {r['kind']} – {r.get('desc')}")
+        if r["kind"] == "hls":
+            _try("playlist fetch", r["url"], proxy.clean_headers(r.get("headers")), out, rng=None)
+    except Exception as e:
+        out.append(f"no playable format: {e}")
     return "\n".join(out) + "\n"

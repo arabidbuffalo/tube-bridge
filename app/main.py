@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from . import config, dash, db, debug, library, proxy, repack, sponsorblock, sync, updater
 from . import floatplane as fp
+from . import patreon as pt
 from . import youtube as yt
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -178,6 +179,10 @@ def state():
         "subs": subs,
         "floatplane": {"configured": bool(config.FLOATPLANE_SAILS_SID), "user": db.get_setting("fp_user"),
                        "error": db.get_setting("fp_error"), "shows": fp_shows},
+        "patreon": {"configured": bool(config.PATREON_SESSION_ID), "user": db.get_setting("pt_user"),
+                    "error": db.get_setting("pt_error"), "shows": [dict(r) for r in db.q(
+                        "SELECT grp AS name, COUNT(*) AS count FROM items WHERE source='pt' AND path LIKE '%.strm' "
+                        "GROUP BY grp ORDER BY grp COLLATE NOCASE")]},
         "youtube_cookies": config.youtube_cookie_mode(),
         "youtube_default_height": config.youtube_max_height(),
         "settings": {"max_height": config.MAX_HEIGHT, "backfill": config.BACKFILL,
@@ -435,20 +440,44 @@ def play_youtube(vid: str, request: Request):
     if not re.fullmatch(r"[\w-]{11}", vid):
         raise HTTPException(400, "bad id")
     max_h = youtube_height_for(vid)
+    return _serve(("yt", vid, max_h), lambda: _resolve_youtube(vid, max_h), request)  # setting changes apply at once
+
+
+def _resolve_youtube(vid: str, max_h: int) -> dict:
+    skip = sponsorblock.skip_ranges(vid)
+    r = yt.resolve_stream(vid, max_h, prefer_dash=bool(skip))
+    if r["kind"] in ("hls", "dash"):
+        r["skip"] = skip
+    # YouTube's links only start working after the pre-roll ad time; yt-dlp waits too
+    wait = (r.get("available_at") or 0) - time.time()
+    if wait > 0:
+        log.info("play %s: YouTube requires a %.0fs wait before the stream is available", vid, wait)
+        time.sleep(min(wait + 0.5, 90))
+    return r
+
+
+@app.api_route("/play/pt/{pid}", methods=["GET", "HEAD"])
+def play_patreon(pid: str, request: Request):
+    if not pid.endswith(".m3u8"):
+        return RedirectResponse(library.stream_link(config.base(), "pt", pid), status_code=302)
+    pid = pid.removesuffix(".m3u8")
+    if not re.fullmatch(r"\d{1,15}", pid):
+        raise HTTPException(400, "bad id")
+    if not config.PATREON_SESSION_ID:
+        raise HTTPException(401, "PATREON_SESSION_ID is not set")
+    max_h = config.MAX_HEIGHT
 
     def resolve():
-        skip = sponsorblock.skip_ranges(vid)
-        r = yt.resolve_stream(vid, max_h, prefer_dash=bool(skip))
-        if r["kind"] in ("hls", "dash"):
-            r["skip"] = skip
-        # YouTube's links only start working after the pre-roll ad time; yt-dlp waits too
-        wait = (r.get("available_at") or 0) - time.time()
-        if wait > 0:
-            log.info("play %s: YouTube requires a %.0fs wait before the stream is available", vid, wait)
-            time.sleep(min(wait + 0.5, 90))
+        info = pt.post_info(pid)
+        ytid = pt.youtube_id(info)
+        if ytid:  # embedded YouTube video: same path as YouTube (SponsorBlock, waits, …)
+            log.info("play %s: Patreon post embeds YouTube video %s", pid, ytid)
+            return _resolve_youtube(ytid, max_h)
+        r = yt.pick_stream(info, max_h)
+        r["desc"] = f"Patreon ({info.get('extractor_key', 'video')}): {r.get('desc', r['kind'])}"
         return r
 
-    return _serve(("yt", vid, max_h), resolve, request)  # a changed setting takes effect at once
+    return _serve(("pt", pid), resolve, request)
 
 
 @app.api_route("/play/fp/{vid}", methods=["GET", "HEAD"])
@@ -590,6 +619,13 @@ def debug_youtube(vid: str):
     if not re.fullmatch(r"[\w-]{11}", vid):
         raise HTTPException(400, "bad id")
     return Response(debug.youtube_report(vid), media_type="text/plain; charset=utf-8")
+
+
+@app.get("/debug/pt/{pid}")
+def debug_patreon(pid: str):
+    if not re.fullmatch(r"\d{1,15}", pid):
+        raise HTTPException(400, "bad id")
+    return Response(debug.patreon_report(pid), media_type="text/plain; charset=utf-8")
 
 
 @app.get("/debug/fp/{vid}")

@@ -43,6 +43,7 @@ def _flag(name, default="true"):
 YT_SKIP_SHORTS = _flag("YT_SKIP_SHORTS")
 YT_SKIP_LIVE = _flag("YT_SKIP_LIVE")              # recordings of live streams / premieres-as-streams
 FLOATPLANE_SKIP_LIVE = _flag("FLOATPLANE_SKIP_LIVE")
+PATREON_SKIP_LIVE = _flag("PATREON_SKIP_LIVE")
 # Floatplane doesn't label stream recordings, so they're recognised by title
 FLOATPLANE_LIVE_PATTERN = _env("FLOATPLANE_LIVE_PATTERN",
                                r"(?i)\b(wan show|live ?stream|stream vod|livestream vod)\b")
@@ -66,6 +67,11 @@ FLOATPLANE_SAILS_SID = FLOATPLANE_SAILS_SID.rstrip(";").replace('"', "").strip()
 # Browsers can show the cookie URL-decoded ("s:abc…"); Floatplane expects it encoded ("s%3Aabc…")
 if FLOATPLANE_SAILS_SID.startswith("s:"):
     FLOATPLANE_SAILS_SID = "s%3A" + FLOATPLANE_SAILS_SID[2:]
+
+# --- Patreon: value of the `session_id` cookie from a logged-in browser
+PATREON_SESSION_ID = _env("PATREON_SESSION_ID").removeprefix("session_id=").rstrip(";").replace('"', "")
+# Extra creators to include besides your memberships (campaign ids, comma-separated)
+PATREON_CREATORS_EXTRA = [c.strip() for c in _env("PATREON_CREATORS").split(",") if c.strip()]
 
 # --- YouTube (optional): either a cookie header string or a Netscape cookies.txt path
 YOUTUBE_COOKIES = _env("YOUTUBE_COOKIES")
