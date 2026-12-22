@@ -12,7 +12,7 @@ Each video becomes a tiny `.strm` file plus metadata (title, description, air da
 - 📝 **Real metadata.** Titles, full video descriptions, air dates, runtimes, thumbnails, channel posters and banners, all from NFO files. No Jellyfin plugin is needed.
 - ⚡ **Streams on demand.** Nothing is downloaded. Links are resolved when you press play and cached for an hour.
 - ✂️ **SponsorBlock built in.** Sponsor segments are cut out of YouTube streams before they reach your player, so they work in Infuse with no skip button. Lookups are privacy-preserving.
-- 🎨 **Patreon support.** Every creator you're a member of, one show per creator. Patreon-hosted, YouTube and Vimeo video posts all play, and embedded YouTube videos get SponsorBlock.
+- 🎨 **Patreon creators' YouTube videos.** Paste the YouTube video or playlist link from a creator's post and it's filed under that creator.
 - 🔴 **Twitch, live and VODs.** Add channels by link. A "Twitch Live" show lists every channel that's live right now, and past broadcasts can be switched on or off per channel.
 - 🛩️ **Floatplane support.** Every creator you subscribe to is added automatically, using your login cookie.
 - 🔄 **Hands-off.** It checks for new videos on a schedule, can tell Jellyfin to rescan right away, and updates yt-dlp every night.
@@ -58,9 +58,6 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 |---|---|
 | `PUBLIC_URL` | **Required.** Your server's LAN address, e.g. `http://192.168.1.50:8484`. The Apple TV must be able to reach it. |
 | `FLOATPLANE_SAILS_SID` | Floatplane login cookie (see below). |
-| `PATREON_SESSION_ID` | Patreon login cookie (`session_id`). Every creator you're a member of becomes a show in a **Patreon** library. |
-| `PATREON_SKIP_LIVE` | Leave out Patreon live-stream recordings (default `true`). |
-| `PATREON_CREATORS` | Optional extra creators by campaign id, comma-separated, for creators you follow without a membership. |
 | `TWITCH_AUTH_TOKEN` | Optional Twitch login (the `auth-token` cookie), so your subscriptions or Turbo apply. Only sent to Twitch's API. |
 | `TWITCH_LIVE_CHECK_SECONDS` | Default for how often to check who's live (default `60`, minimum `30`). The web UI setting overrides it. |
 | `TWITCH_LIVE_MODE` | `auto` (default), `timeline` or `live`. See *Twitch* below. |
@@ -144,6 +141,14 @@ Add channels in the web UI's Twitch section, by link or name.
 - **Live in Infuse:** Infuse doesn't support live HLS playlists, so it (and Jellyfin's ffmpeg) gets a 12-hour playlist whose chunks become available as they air. The length shown is not real, and skipping ahead of live isn't possible. H.264 only, which Twitch usually offers up to 1080p.
 - **Problems:** open `/debug/tw/<channel>` or `/debug/tw/<video number>` on your home network.
 
+## Patreon
+
+tube-bridge doesn't connect to Patreon, whose bot protection doesn't allow it. Many creators embed YouTube videos in their posts, and those can be added by hand: paste the YouTube link in the web UI's Patreon section with the creator's name.
+
+- A **video** link adds that video. A **playlist** link is followed: new videos appear at each sync, and ones removed from the playlist are removed here too.
+- Each creator is a show in `/library/patreon`. SponsorBlock and resolution limits work as for any YouTube video.
+- Videos that only play in Patreon's own player can't be added. If a creator offers a file to download, put it in `patreon/<Creator>/Season <year>/`; tube-bridge leaves your files alone.
+
 ## Remote access
 
 `PUBLIC_URL` is a home-network address, so on its own, streams only work at home. To watch away from home, give tube-bridge a public https address, for example a second hostname on the Cloudflare tunnel you use for Jellyfin, pointing at `http://<server>:8484`. Then set it in `.env`:
@@ -163,7 +168,6 @@ On restart, tube-bridge rewrites the `.strm` files to use that address, so the s
 
 - **YouTube suddenly won't play:** restart the container. yt-dlp updates itself every day at midnight and on every start, because YouTube changes often. After a midnight update that installs a new version, tube-bridge waits for any running sync to finish, then restarts itself so the new version loads. This relies on `restart: unless-stopped` in `docker-compose.yml`.
 - **Floatplane shows an error:** the cookie has expired. Paste a fresh one into `.env` and restart.
-- **Patreon shows an error:** open `/debug/pt` on your home network. It says whether the cookie looks right, whether Patreon accepts the login and how your creators were found. It never shows the cookie.
 - **Descriptions or thumbnails are missing in Jellyfin:** confirm the online metadata fetchers are off and Nfo is on. Then choose *Refresh metadata → Replace all metadata* on the library.
 - **Video won't play away from home:** set `REMOTE_URL` (see *Remote access*).
 - The web UI log shows each sync. For full detail, run `docker logs tube-bridge`.
@@ -176,7 +180,7 @@ app/
   sync.py          scheduled sync: writes .strm, .nfo and artwork
   youtube.py       channel listing and stream resolution (yt-dlp)
   floatplane.py    Floatplane API client
-  patreon.py       Patreon API client
+  patreon.py       YouTube videos from Patreon posts, added by hand
   twitch.py        Twitch API client and stream resolution
   twitch_sync.py   live checks, the Twitch Live show, VODs
   live.py          live streams for players without live support

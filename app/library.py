@@ -119,7 +119,7 @@ def renumber_all(root: Path) -> int:
     return sum(renumber(d) for d in root.glob("*/*/*/") if d.name.startswith("Season "))
 
 
-_PLAY = re.compile(r"^(?P<base>https?://\S+?)/play/(?P<src>yt|fp|pt|twlive|tw)/(?P<id>[\w-]+?)(?:\.m3u8)?\s*$")
+_PLAY = re.compile(r"^(?P<base>https?://\S+?)/play/(?P<src>yt|fp|twlive|tw)/(?P<id>[\w-]+?)(?:\.m3u8)?\s*$")
 
 
 def stream_link(public_url: str, src: str, vid: str) -> str:

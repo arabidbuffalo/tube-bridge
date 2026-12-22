@@ -16,7 +16,6 @@ import yt_dlp
 
 from . import config, dash, proxy
 from . import floatplane as fp
-from . import patreon as pt
 from . import twitch as tw
 from . import youtube as yt
 
@@ -167,37 +166,6 @@ def floatplane_report(vid: str) -> str:
     return "\n".join(out) + "\n"
 
 
-def patreon_report(pid: str) -> str:
-    out = [f"tube-bridge Patreon diagnostics for post {pid}", f"session cookie set: {bool(config.PATREON_SESSION_ID)}", ""]
-    if not config.PATREON_SESSION_ID:
-        return "\n".join(out + ["PATREON_SESSION_ID is not set"])
-    c = pt.Client(config.PATREON_SESSION_ID)
-    try:
-        out.append(f"logged in as: {c.me()}")
-        camps = c.campaigns()
-        out.append(f"memberships found: {len(camps)} – " + ", ".join(x["name"] for x in camps[:12]))
-    except Exception as e:
-        out.append(f"account lookup failed: {e}")
-    try:
-        info = pt.post_info(pid)
-    except Exception as e:
-        return "\n".join(out + [f"yt-dlp couldn't read the post: {str(e)[:400]}"])
-    out.append(f"post handled by: {info.get('extractor_key')}  title: {info.get('title')}  length: {info.get('duration')}s")
-    ytid = pt.youtube_id(info)
-    if ytid:
-        return "\n".join(out + [f"embedded YouTube video {ytid}: see /debug/yt/{ytid}"]) + "\n"
-    fmts = info.get("formats") or []
-    out.append(f"formats: {len(fmts)}  " + ", ".join(sorted({str(f.get('protocol')) for f in fmts})))
-    try:
-        r = yt.pick_stream(info, config.MAX_HEIGHT)
-        out.append(f"chosen: {r['kind']} – {r.get('desc')}")
-        if r["kind"] == "hls":
-            _try("playlist fetch", r["url"], proxy.clean_headers(r.get("headers")), out, rng=None)
-    except Exception as e:
-        out.append(f"no playable format: {e}")
-    return "\n".join(out) + "\n"
-
-
 def twitch_report(name: str) -> str:
     """`name`: a channel, or the number of a past broadcast."""
     out = [f"tube-bridge Twitch diagnostics for {name}", f"login cookie set: {bool(config.TWITCH_AUTH_TOKEN)}", ""]
@@ -233,35 +201,4 @@ def twitch_report(name: str) -> str:
         out.append(f"ad in the stream right now: {'twitch-stitched-ad' in text}")
     except Exception as e:
         out.append(f"stream: FAILED – {str(e)[:300]}")
-    return "\n".join(out) + "\n"
-
-
-def patreon_login_report() -> str:
-    """Safe to share: says how the cookie looks and what Patreon answered, never its value."""
-    v = config.PATREON_SESSION_ID
-    out = ["tube-bridge Patreon login check", ""]
-    if not v:
-        return "\n".join(out + ["PATREON_SESSION_ID is empty. Check .env, then Update."]) + "\n"
-    out.append(f"cookie: {len(v)} characters; {pt.cookie_hint() or 'its format looks fine'}")
-    c = pt.Client(v)
-
-    def step(label, fn):
-        try:
-            out.append(f"{label}: {fn()}")
-            return True
-        except Exception as e:
-            out.append(f"{label}: FAILED – {str(e)[:300]}")
-            return False
-
-    def includes(path, **params):
-        d = c._get(path, **params)
-        return f"ok, {sum(1 for i in d.get('included') or [] if i.get('type') == 'campaign')} creator(s)"
-    if step("login", lambda: "ok" if c.me() else "?"):
-        for inc in ("active_memberships.campaign", "memberships.campaign", "pledges.campaign"):
-            step(f"creators via {inc.split('.')[0]}", lambda: includes("/current_user", include=inc))
-        step("creators via home feed", lambda: includes("/stream", include="campaign", **{"filter[is_following]": "true"}))
-        camps = []
-        step("creators found", lambda: camps.extend(c.campaigns()) or len(camps))
-        for x in camps[:5]:
-            step(f"  creator {x['id']}: videos you can watch (up to 5)", lambda: len(c.video_posts(x["id"], 5)))
     return "\n".join(out) + "\n"

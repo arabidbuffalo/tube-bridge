@@ -43,7 +43,6 @@ def _flag(name, default="true"):
 YT_SKIP_SHORTS = _flag("YT_SKIP_SHORTS")
 YT_SKIP_LIVE = _flag("YT_SKIP_LIVE")              # recordings of live streams / premieres-as-streams
 FLOATPLANE_SKIP_LIVE = _flag("FLOATPLANE_SKIP_LIVE")
-PATREON_SKIP_LIVE = _flag("PATREON_SKIP_LIVE")
 # Floatplane doesn't label stream recordings, so they're recognised by title
 FLOATPLANE_LIVE_PATTERN = _env("FLOATPLANE_LIVE_PATTERN",
                                r"(?i)\b(wan show|live ?stream|stream vod|livestream vod)\b")
@@ -67,18 +66,6 @@ FLOATPLANE_SAILS_SID = FLOATPLANE_SAILS_SID.rstrip(";").replace('"', "").strip()
 # Browsers can show the cookie URL-decoded ("s:abc…"); Floatplane expects it encoded ("s%3Aabc…")
 if FLOATPLANE_SAILS_SID.startswith("s:"):
     FLOATPLANE_SAILS_SID = "s%3A" + FLOATPLANE_SAILS_SID[2:]
-
-# --- Patreon: value of the `session_id` cookie from a logged-in browser
-def _cookie_value(raw: str, name: str) -> str:
-    """The cookie's value, whether just the value, name=value or a whole Cookie header was pasted."""
-    raw = raw.replace('"', "").strip()
-    m = re.search(rf"(?:^|[;\s]){re.escape(name)}\s*[=:]\s*([^;\s]+)", raw)
-    return m.group(1) if m else raw.rstrip(";").strip()
-
-
-PATREON_SESSION_ID = _cookie_value(_env("PATREON_SESSION_ID"), "session_id")
-# Extra creators to include besides your memberships (campaign ids, comma-separated)
-PATREON_CREATORS_EXTRA = [c.strip() for c in _env("PATREON_CREATORS").split(",") if c.strip()]
 
 # --- Twitch: channels are added in the web UI. The login is optional: the `auth-token` cookie
 # from a logged-in browser, so subscriptions / Turbo on that account apply (fewer or no ads,

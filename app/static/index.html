@@ -47,6 +47,7 @@
   .status { display:flex; flex-direction:column; gap:6px; font-size:14px; }
   code { background:var(--bg-darker); color:var(--orange); padding:1px 6px; border-radius:4px; font-size:13px; }
   pre { background:var(--bg-darker); color:var(--green); border:1px solid var(--line); border-radius:8px; padding:10px; max-height:260px; overflow:auto; font:12px/1.5 ui-monospace, Menlo, monospace; margin:12px 0 0; white-space:pre-wrap; }
+  form.wrap { flex-wrap:wrap; } form.wrap #ptUrl { flex:3 1 240px; } form.wrap #ptCreator { flex:1 1 140px; }
   li.idle img { filter:grayscale(1) brightness(.75); opacity:.6; }
   li.idle .name { color:var(--comment); }
   .live { background:var(--red); color:var(--bg-darker); border-radius:4px; padding:1px 6px; font-size:11px; font-weight:700; margin-left:6px; vertical-align:middle; }
@@ -105,8 +106,14 @@
 
   <section>
     <h2>Patreon</h2>
-    <div class="status" id="ptStatus"></div>
-    <ul id="ptShows"></ul>
+    <form id="ptForm" class="wrap">
+      <input id="ptUrl" aria-label="YouTube link from a Patreon post" placeholder="YouTube link from a Patreon post" autocomplete="off" autocapitalize="off">
+      <input id="ptCreator" aria-label="Creator" placeholder="Creator" list="ptCreators" autocomplete="off">
+      <datalist id="ptCreators"></datalist>
+      <button id="ptBtn">Add</button>
+    </form>
+    <div class="err" id="ptErr"></div>
+    <ul id="ptLinks"></ul>
   </section>
 
   <section>
@@ -188,13 +195,17 @@ async function load() {
       : `<div>${dot("green")}${f.user ? "Connected as " + esc(f.user) : "Configured, checking on next sync"}</div>`;
   $("fpShows").innerHTML = f.shows.map(x => `<li><div class="meta"><div class="name">${esc(x.name)}</div><div class="small">${x.count} videos</div></div></li>`).join("");
 
-  const pt = s.patreon;
-  $("ptStatus").innerHTML = !pt.configured
-    ? `<div>${dot("comment")}Not configured: set <code>PATREON_SESSION_ID</code> in <code>.env</code></div>`
-    : pt.error
-      ? `<div>${dot("red")}${esc(pt.error)}</div>`
-      : `<div>${dot("green")}${pt.user ? "Connected as " + esc(pt.user) : "Configured, checking on next sync"}</div>`;
-  $("ptShows").innerHTML = pt.shows.map(x => `<li><div class="meta"><div class="name">${esc(x.name)}</div><div class="small">${x.count} videos</div></div></li>`).join("");
+  const pt = s.patreon.links;
+  $("ptCreators").innerHTML = [...new Set(pt.map(x => x.creator))].map(c => `<option value="${esc(c)}">`).join("");
+  $("ptLinks").innerHTML = pt.map(x => `
+    <li>
+      <div class="meta">
+        <div class="name">${esc(x.name)}</div>
+        <div class="small">${esc(x.creator)}${x.kind === "playlist" ? ` · playlist, ${x.count} video${x.count === 1 ? "" : "s"}` : ""}</div>
+        ${x.last_error ? `<div class="small" style="color:var(--red)">${esc(x.last_error)}</div>` : ""}
+      </div>
+      <button class="ghost" data-id="${x.id}" data-name="${esc(x.name)}">Remove</button>
+    </li>`).join("") || `<li class="small" style="white-space:normal">Nothing yet. Paste the YouTube link from a creator's post to file it under their name.</li>`;
 
   const st = s.settings;
   $("settings").innerHTML =
@@ -256,6 +267,19 @@ $("twChannels").onchange = async e => {
   const body = el.dataset.vods ? { vods: el.checked } : { max_height: el.value ? +el.value : null };
   await api(`/api/twitch/${id}`, { method: "PATCH", body: JSON.stringify(body) });
   el.blur(); load();
+};
+
+$("ptForm").onsubmit = async e => {
+  e.preventDefault(); $("ptErr").textContent = ""; $("ptBtn").disabled = true; $("ptBtn").textContent = "Adding…";
+  try { await api("/api/patreon", { method: "POST", body: JSON.stringify({ url: $("ptUrl").value, creator: $("ptCreator").value }) }); $("ptUrl").value = ""; }
+  catch (err) { $("ptErr").textContent = err.message; }
+  $("ptBtn").disabled = false; $("ptBtn").textContent = "Add"; load();
+};
+
+$("ptLinks").onclick = async e => {
+  const b = e.target.closest("button[data-id]");
+  if (!b || !confirm(`Remove ${b.dataset.name}? It will disappear from Jellyfin.`)) return;
+  await api(`/api/patreon/${b.dataset.id}`, { method: "DELETE" }); load();
 };
 
 $("syncBtn").onclick = async () => { await api("/api/sync", { method: "POST" }); load(); };
