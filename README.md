@@ -12,7 +12,6 @@ Each video becomes a tiny `.strm` file plus metadata (title, description, air da
 - 📝 **Real metadata.** Titles, full video descriptions, air dates, runtimes, thumbnails, channel posters and banners, all from NFO files. No Jellyfin plugin is needed.
 - ⚡ **Streams on demand.** Nothing is downloaded. Links are resolved when you press play and cached for an hour.
 - ✂️ **SponsorBlock built in.** Sponsor segments are cut out of YouTube streams before they reach your player, so they work in Infuse with no skip button. Lookups are privacy-preserving.
-- 🎨 **Patreon creators' YouTube videos.** Paste the YouTube video or playlist link from a creator's post and it's filed under that creator.
 - 🔴 **Twitch, live and VODs.** Add channels by link. A "Twitch Live" show lists every channel that's live right now, and past broadcasts can be switched on or off per channel.
 - 🛩️ **Floatplane support.** Every creator you subscribe to is added automatically, using your login cookie.
 - 🔄 **Hands-off.** It checks for new videos on a schedule, can tell Jellyfin to rescan right away, and updates yt-dlp every night.
@@ -94,7 +93,6 @@ tube-bridge writes standard `.nfo` metadata files. Jellyfin's built-in NFO reade
 2. Add a library for each service you use, with content type **Shows**:
    - **YouTube** → `/media/tube-bridge/youtube`
    - **Floatplane** → `/media/tube-bridge/floatplane`
-   - **Patreon** → `/media/tube-bridge/patreon`, if you use Patreon
    - **Twitch** → `/media/tube-bridge/twitch`, if you use Twitch
 3. In each library's settings:
    - Under *Metadata downloaders* and *Image fetchers*, **uncheck everything** (TheMovieDb, TheTVDB, OMDb, …).
@@ -141,14 +139,6 @@ Add channels in the web UI's Twitch section, by link or name.
 - **Live in Infuse:** Infuse doesn't support live HLS playlists, so it (and Jellyfin's ffmpeg) gets a 12-hour playlist whose chunks become available as they air. The length shown is not real, and skipping ahead of live isn't possible. H.264 only, which Twitch usually offers up to 1080p.
 - **Problems:** open `/debug/tw/<channel>` or `/debug/tw/<video number>` on your home network.
 
-## Patreon
-
-tube-bridge doesn't connect to Patreon, whose bot protection doesn't allow it. Many creators embed YouTube videos in their posts, and those can be added by hand: paste the YouTube link in the web UI's Patreon section with the creator's name.
-
-- A **video** link adds that video. A **playlist** link is followed: new videos appear at each sync, and ones removed from the playlist are removed here too.
-- Each creator is a show in `/library/patreon`. SponsorBlock and resolution limits work as for any YouTube video.
-- Videos that only play in Patreon's own player can't be added. If a creator offers a file to download, put it in `patreon/<Creator>/Season <year>/`; tube-bridge leaves your files alone.
-
 ## Remote access
 
 `PUBLIC_URL` is a home-network address, so on its own, streams only work at home. To watch away from home, give tube-bridge a public https address, for example a second hostname on the Cloudflare tunnel you use for Jellyfin, pointing at `http://<server>:8484`. Then set it in `.env`:
@@ -180,7 +170,6 @@ app/
   sync.py          scheduled sync: writes .strm, .nfo and artwork
   youtube.py       channel listing and stream resolution (yt-dlp)
   floatplane.py    Floatplane API client
-  patreon.py       YouTube videos from Patreon posts, added by hand
   twitch.py        Twitch API client and stream resolution
   twitch_sync.py   live checks, the Twitch Live show, VODs
   live.py          live streams for players without live support

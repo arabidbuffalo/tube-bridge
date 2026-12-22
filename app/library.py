@@ -197,3 +197,25 @@ def merge_show(root: Path, old_name: str, new_dir: Path) -> dict:
                 moved[str(f)] = str(dest)
     shutil.rmtree(old_dir, ignore_errors=True)
     return moved
+
+
+def remove_patreon() -> int:
+    """Clean up after the removed Patreon section: its episodes, records and empty folders.
+    Files that tube-bridge didn't create are left alone."""
+    from . import db
+    rows = db.q("SELECT path FROM items WHERE source='pt'")
+    for r in rows:
+        if r["path"]:
+            remove_episode(r["path"])
+    db.q("DELETE FROM items WHERE source='pt'")
+    db.q("DELETE FROM settings WHERE key LIKE 'pt\\_%' ESCAPE '\\'")
+    db.q("DROP TABLE IF EXISTS pt_links")
+    root = config.LIBRARY_DIR / "patreon"
+    ours = {"season.nfo", "tvshow.nfo", "poster.jpg", "fanart.jpg"}
+    if rows and root.is_dir():
+        for d in [*root.glob("*/Season *"), *root.glob("*"), root]:
+            if d.is_dir() and {p.name for p in d.iterdir()} <= ours:
+                for p in d.iterdir():
+                    p.unlink()
+                d.rmdir()
+    return len(rows)

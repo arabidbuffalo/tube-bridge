@@ -35,22 +35,12 @@ CREATE TABLE IF NOT EXISTS twitch(
     last_sync TEXT,
     last_error TEXT
 );
--- YouTube videos/playlists from Patreon posts, pasted by hand
-CREATE TABLE IF NOT EXISTS pt_links(
-    id INTEGER PRIMARY KEY,
-    url TEXT UNIQUE NOT NULL,   -- video id or playlist address
-    kind TEXT NOT NULL,         -- 'video' or 'playlist'
-    creator TEXT NOT NULL,
-    name TEXT,
-    last_sync TEXT,
-    last_error TEXT
-);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 -- path = '' marks an item we permanently skipped (private, members-only, ...)
 CREATE TABLE IF NOT EXISTS items(
-    source TEXT NOT NULL,       -- 'yt', 'fp', 'pt' or 'tw'
+    source TEXT NOT NULL,       -- 'yt', 'fp' or 'tw'
     item_id TEXT NOT NULL,      -- YouTube video id / Floatplane video attachment id
-    grp TEXT,                   -- yt/tw/pt: row id of the channel or link, fp: show name
+    grp TEXT,                   -- yt/tw: channel row id, fp: show name
     path TEXT,
     published TEXT,
     PRIMARY KEY(source, item_id)

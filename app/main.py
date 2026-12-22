@@ -19,7 +19,6 @@ from pydantic import BaseModel
 
 from . import config, dash, db, debug, library, live, proxy, repack, sponsorblock, sync, twitch_sync, updater
 from . import floatplane as fp
-from . import patreon as pt
 from . import twitch as tw
 from . import youtube as yt
 
@@ -47,6 +46,8 @@ async def lifespan(app):
     if not config.FLOATPLANE_SAILS_SID:
         db.set_setting("fp_user", "")
     def fix_library():
+        if library.remove_patreon():
+            sync.refresh_jellyfin()
         links = library.update_stream_links(config.LIBRARY_DIR, config.STRM_BASE)
         if links:
             sync.note(f"Updated {links} stream link(s) to {'the remote address' if config.REMOTE_URL else 'the local address'}")
@@ -181,10 +182,6 @@ def state():
         "subs": subs,
         "floatplane": {"configured": bool(config.FLOATPLANE_SAILS_SID), "user": db.get_setting("fp_user"),
                        "error": db.get_setting("fp_error"), "shows": fp_shows},
-        "patreon": {"links": [dict(r) for r in db.q(
-            "SELECT l.id, l.kind, l.creator, l.name, l.last_error, (SELECT COUNT(*) FROM items i WHERE i.source='pt' "
-            "AND i.grp=CAST(l.id AS TEXT) AND i.path LIKE '%.strm') AS count FROM pt_links l "
-            "ORDER BY l.creator COLLATE NOCASE, l.id DESC")]},
         "twitch": {"channels": [dict(r) for r in db.q(
                        "SELECT t.id, t.login, t.name, t.avatar, t.vods, t.max_height, t.last_error, t.last_sync, "
                        "t.live_id IS NOT NULL AS live, t.live_title, t.live_game, "
@@ -254,34 +251,6 @@ def twitch_settings(body: TwitchSettings):
     if not 30 <= body.live_seconds <= 3600:
         raise HTTPException(400, "choose between 30 seconds and 1 hour")
     twitch_sync.set_live_interval(body.live_seconds)
-    return {"ok": True}
-
-
-class PatreonIn(BaseModel):
-    url: str
-    creator: str = ""
-
-
-@app.post("/api/patreon")
-def add_patreon(body: PatreonIn):
-    try:
-        r = pt.add(body.url, body.creator)
-    except pt.LinkError as e:
-        raise HTTPException(400, str(e))
-    except Exception as e:
-        raise HTTPException(400, f"YouTube says: {e}")
-    if r["kind"] == "playlist":
-        sync.start_background()
-    else:
-        threading.Thread(target=sync.refresh_jellyfin, daemon=True).start()
-    return {"ok": True, **r}
-
-
-@app.delete("/api/patreon/{link_id}")
-def delete_patreon(link_id: int):
-    if not pt.remove(link_id):
-        raise HTTPException(404, "Not found")
-    threading.Thread(target=sync.refresh_jellyfin, daemon=True).start()
     return {"ok": True}
 
 
@@ -471,7 +440,7 @@ def _update_length(vid: str, seconds: float):
     """Keep Jellyfin's runtime equal to the (SponsorBlock-shortened) stream, so finishing
     a video marks it played and resume percentages are right."""
     try:
-        for row in db.q("SELECT path FROM items WHERE source IN ('yt','pt') AND item_id=? AND path LIKE '%.strm'", (vid,)):
+        for row in db.q("SELECT path FROM items WHERE source='yt' AND item_id=? AND path LIKE '%.strm'", (vid,)):
             if library.set_runtime(row["path"], seconds):
                 log.info("play %s: length is now %.0f min after SponsorBlock cuts; updating Jellyfin", vid, seconds / 60)
                 sync.jellyfin_file_changed(row["path"])  # the .strm is the item Jellyfin tracks
