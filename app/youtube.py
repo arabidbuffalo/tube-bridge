@@ -88,6 +88,19 @@ def is_permanent_error(msg: str) -> bool:
     return any(k in m for k in PERMANENT)
 
 
+def skip_reason(info: dict) -> str | None:
+    """'short' or 'live' when the video should be left out under the current settings."""
+    if config.YT_SKIP_LIVE and (info.get("live_status") in ("was_live", "post_live", "is_live")
+                                or info.get("was_live")):
+        return "live"
+    if config.YT_SKIP_SHORTS:
+        w, h = info.get("width") or 0, info.get("height") or 0
+        if (info.get("media_type") == "short" or "/shorts/" in (info.get("webpage_url") or "")
+                or ((info.get("duration") or 9999) <= 180 and h > w > 0)):
+            return "short"
+    return None
+
+
 def published(info: dict) -> datetime:
     ts = info.get("timestamp") or info.get("release_timestamp")
     if ts:

@@ -160,3 +160,28 @@ def set_runtime(strm_path: str, seconds: float) -> bool:
         return False
     nfo.write_text(new, encoding="utf-8")
     return True
+
+
+def merge_show(root: Path, old_name: str, new_dir: Path) -> dict:
+    """Move every episode file of show `old_name` into `new_dir` (same season folders) and
+    delete the old show. Returns {old .strm path: new .strm path}."""
+    import shutil
+    old_dir = root / safe(old_name)
+    moved = {}
+    if not old_dir.is_dir() or old_dir.resolve() == new_dir.resolve():
+        return moved
+    for season in old_dir.glob("Season *"):
+        target = new_dir / season.name
+        if not target.exists():
+            target.mkdir(parents=True)
+        if (season / "season.nfo").exists() and not (target / "season.nfo").exists():
+            shutil.move(str(season / "season.nfo"), str(target / "season.nfo"))
+        for f in season.iterdir():
+            if f.name == "season.nfo":
+                continue
+            dest = target / f.name
+            shutil.move(str(f), str(dest))
+            if f.suffix == ".strm":
+                moved[str(f)] = str(dest)
+    shutil.rmtree(old_dir, ignore_errors=True)
+    return moved

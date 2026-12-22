@@ -61,6 +61,9 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 | `YT_MAX_HEIGHT` | Optional lower limit for YouTube only, e.g. `1440` while Floatplane stays at `MAX_HEIGHT` (default `0`, no extra limit). Each channel can override it in the web UI, up to `MAX_HEIGHT`. |
 | `PLAYLIST_LIMIT` | Most videos to take from a playlist, including Watch Later (default `200`). Playlists are mirrored: videos removed on YouTube are removed from the library. |
 | `REMOVE_WATCHED` | Remove Watch Later videos from the library once Jellyfin marks them played (default `true`; needs the Jellyfin URL and API key). Your YouTube Watch Later list is never changed. |
+| `YT_SKIP_SHORTS`, `YT_SKIP_LIVE` | Leave out YouTube Shorts and recordings of live streams (both default `true`). Turning one off brings those videos in at the next sync. |
+| `FLOATPLANE_SKIP_LIVE`, `FLOATPLANE_LIVE_PATTERN` | Leave out Floatplane live-stream recordings (default `true`). Floatplane doesn't label them, so they're recognised by title; the default pattern matches the WAN Show and titles containing "livestream". |
+| `FLOATPLANE_GROUP_BY` | `creator` (default): one show per creator, so all of LTT's channels appear under one show. `channel`: one show per Floatplane channel. Switching to `creator` moves existing episodes over automatically. |
 | `BACKFILL` | How many of the newest videos to add per channel (default `25`). |
 | `SYNC_INTERVAL_MINUTES` | How often to check for new videos (default `60`). |
 | `SPONSORBLOCK_CATEGORIES` | SponsorBlock categories to cut from YouTube videos (default `sponsor,selfpromo,interaction`). Empty = off. |
@@ -100,7 +103,7 @@ YouTube/
       2026-12-18_1430 - Video Title [id].nfo         ← title, description, air date
       2026-12-18_1430 - Video Title [id]-thumb.jpg   ← thumbnail
 Floatplane/
-  LTT / TechLinked / …          ← one show per Floatplane channel
+  LinusTechTips/                ← one show per creator (all its channels)
 ```
 
 Episodes are numbered 1, 2, 3… in upload order within each year.

@@ -113,8 +113,20 @@ def _img(obj):
     return obj.get("path") if isinstance(obj, dict) else None
 
 
+def is_live_recording(post: dict) -> bool:
+    return bool(re.search(config.FLOATPLANE_LIVE_PATTERN, post.get("title") or ""))
+
+
+def channel_titles(creator: dict) -> list[str]:
+    return [c["title"] for c in creator.get("channels") or [] if isinstance(c, dict) and c.get("title")]
+
+
 def show_for(creator: dict, post: dict) -> dict:
-    """One show per Floatplane channel (e.g. LTT, TechLinked, ShortCircuit)."""
+    """One show per creator (default) or per Floatplane channel (FLOATPLANE_GROUP_BY=channel)."""
+    if config.FLOATPLANE_GROUP_BY != "channel":
+        return {"name": creator.get("title") or "Floatplane", "id": creator.get("id"),
+                "poster": _img(creator.get("icon")), "fanart": _img(creator.get("cover")),
+                "plot": creator.get("description") or ""}
     ch = post.get("channel")
     if isinstance(ch, str):
         ch = next((c for c in creator.get("channels") or [] if isinstance(c, dict) and c.get("id") == ch), None)

@@ -33,6 +33,21 @@ BACKFILL = int(_env("BACKFILL", "25"))
 # Playlists (incl. Watch Later) are mirrored: up to this many videos, and videos removed
 # from the playlist on YouTube are removed from the library too.
 PLAYLIST_LIMIT = int(_env("PLAYLIST_LIMIT", "200"))
+
+
+def _flag(name, default="true"):
+    return _env(name, default).lower() not in ("0", "false", "no", "off")
+
+
+# What to leave out
+YT_SKIP_SHORTS = _flag("YT_SKIP_SHORTS")
+YT_SKIP_LIVE = _flag("YT_SKIP_LIVE")              # recordings of live streams / premieres-as-streams
+FLOATPLANE_SKIP_LIVE = _flag("FLOATPLANE_SKIP_LIVE")
+# Floatplane doesn't label stream recordings, so they're recognised by title
+FLOATPLANE_LIVE_PATTERN = _env("FLOATPLANE_LIVE_PATTERN",
+                               r"(?i)\b(wan show|live ?stream|stream vod|livestream vod)\b")
+# "creator": one show per creator (e.g. all of LTT's channels together); "channel": one per channel
+FLOATPLANE_GROUP_BY = _env("FLOATPLANE_GROUP_BY", "creator").lower()
 # Remove Watch Later videos from the library once Jellyfin marks them played (needs
 # JELLYFIN_URL + JELLYFIN_API_KEY). Your YouTube Watch Later list itself is not changed.
 REMOVE_WATCHED = _env("REMOVE_WATCHED", "true").lower() not in ("0", "false", "no", "off")

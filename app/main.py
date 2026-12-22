@@ -167,10 +167,10 @@ def index():
 def state():
     subs = [dict(r) for r in db.q(
         "SELECT s.id, s.url, s.name, s.avatar, s.last_sync, s.last_error, s.max_height, "
-        "(SELECT COUNT(*) FROM items i WHERE i.source='yt' AND i.grp=CAST(s.id AS TEXT) AND i.path!='') AS count "
+        "(SELECT COUNT(*) FROM items i WHERE i.source='yt' AND i.grp=CAST(s.id AS TEXT) AND i.path LIKE '%.strm') AS count "
         "FROM subs s ORDER BY s.name COLLATE NOCASE")]
     fp_shows = [dict(r) for r in db.q(
-        "SELECT grp AS name, COUNT(*) AS count FROM items WHERE source='fp' AND path!='' "
+        "SELECT grp AS name, COUNT(*) AS count FROM items WHERE source='fp' AND path LIKE '%.strm' "
         "GROUP BY grp ORDER BY grp COLLATE NOCASE")]
     return {
         "public_url": config.PUBLIC_URL,
@@ -365,7 +365,7 @@ def _update_length(vid: str, seconds: float):
     """Keep Jellyfin's runtime equal to the (SponsorBlock-shortened) stream, so finishing
     a video marks it played and resume percentages are right."""
     try:
-        for row in db.q("SELECT path FROM items WHERE source='yt' AND item_id=? AND path!=''", (vid,)):
+        for row in db.q("SELECT path FROM items WHERE source='yt' AND item_id=? AND path LIKE '%.strm'", (vid,)):
             if library.set_runtime(row["path"], seconds):
                 log.info("play %s: length is now %.0f min after SponsorBlock cuts; updating Jellyfin", vid, seconds / 60)
                 sync.jellyfin_file_changed(row["path"])  # the .strm is the item Jellyfin tracks

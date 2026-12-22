@@ -58,7 +58,12 @@ def run_sync() -> bool:
 
 
 def _known(source):
-    return {r["item_id"] for r in db.q("SELECT item_id FROM items WHERE source=?", (source,))}
+    """Ids already handled. Videos skipped by a setting ('skip:short' etc.) only count while
+    that setting is on, so turning it off brings them in at the next sync."""
+    active = {"skip:short": config.YT_SKIP_SHORTS, "skip:live": config.YT_SKIP_LIVE,
+              "skip:fplive": config.FLOATPLANE_SKIP_LIVE}
+    return {r["item_id"] for r in db.q("SELECT item_id, path FROM items WHERE source=?", (source,))
+            if not (r["path"] or "").startswith("skip:") or active.get(r["path"], True)}
 
 
 def _now():
@@ -95,7 +100,7 @@ def sync_youtube(touched: set) -> int:
                                           uid_type="youtube", uid=sub["channel_id"])
             if new:
                 note(f"{name}: {len(new)} new video(s)")
-            infos = []
+            infos, skipped = [], {}
             for vid in new:
                 try:
                     info = yt.video_info(vid)
@@ -106,9 +111,21 @@ def sync_youtube(touched: set) -> int:
                         known.add(vid)
                     note(f"  skipped {vid}: {msg[:140]}")
                     continue
-                if info.get("live_status") in ("is_upcoming", "is_live"):
-                    continue  # pick it up once the premiere / stream is over
+                if info.get("live_status") == "is_upcoming":
+                    continue  # pick it up once the premiere is over
+                reason = yt.skip_reason(info)
+                if reason:
+                    db.q("INSERT OR REPLACE INTO items(source,item_id,grp,path) VALUES('yt',?,?,?)",
+                         (vid, gid, f"skip:{reason}"))
+                    known.add(vid)
+                    skipped[reason] = skipped.get(reason, 0) + 1
+                    continue
+                if info.get("live_status") == "is_live":
+                    continue  # still streaming; pick it up once it's over
                 infos.append((yt.published(info), vid, info))
+            if skipped:
+                note(f"  {name}: left out " + ", ".join(f"{n} {'Short' if k == 'short' else 'live stream'}"
+                                                     f"{'s' if n > 1 else ''}" for k, n in skipped.items()))
             # write oldest first so each new episode gets its final number straight away
             for pub, vid, info in sorted(infos, key=lambda t: t[0].timestamp()):
                 path = library.write_episode(
@@ -148,7 +165,9 @@ def sync_floatplane(touched: set) -> int:
     for cid in creators:
         try:
             creator = client.creator(cid)
-            creator_added = 0
+            creator_added = creator_skipped = 0
+            if config.FLOATPLANE_GROUP_BY != "channel":
+                _merge_channels(root, creator, touched)
             posts = client.video_posts(cid, backfill)
             for post in sorted(posts, key=lambda p: p.get("releaseDate") or ""):  # oldest first
                 atts = fp.video_ids(post)
@@ -161,8 +180,15 @@ def sync_floatplane(touched: set) -> int:
                     if not atts:
                         log.info("Floatplane post %s has no video ids; keys: %s", post.get("id"), sorted(post))
                         continue
+                live = config.FLOATPLANE_SKIP_LIVE and fp.is_live_recording(post)
                 for n, att in enumerate(atts, 1):
                     if att in known:
+                        continue
+                    if live:
+                        db.q("INSERT OR REPLACE INTO items(source,item_id,grp,path) VALUES('fp',?,?,'skip:fplive')",
+                             (att, creator.get("title") or ""))
+                        known.add(att)
+                        creator_skipped += 1
                         continue
                     show = fp.show_for(creator, post)
                     show_dir = library.write_show(root, show["name"], plot=show["plot"], poster_url=show["poster"],
@@ -184,10 +210,34 @@ def sync_floatplane(touched: set) -> int:
                     known.add(att)
                     added += 1
                     creator_added += 1
-            note(f"Floatplane {creator.get('title', cid)}: {creator_added} new video(s)")
+            note(f"Floatplane {creator.get('title', cid)}: {creator_added} new video(s)"
+                 + (f", left out {creator_skipped} live stream recording(s)" if creator_skipped else ""))
         except Exception as e:
             note(f"Floatplane creator {cid}: {e}")
     return added
+
+
+def _merge_channels(root, creator: dict, touched: set):
+    """Fold per-channel Floatplane shows (from FLOATPLANE_GROUP_BY=channel or older versions)
+    into the creator's show."""
+    target = creator.get("title") or "Floatplane"
+    olds = [t for t in fp.channel_titles(creator) if t != target and (root / library.safe(t)).is_dir()]
+    if not olds:
+        return
+    show = fp.show_for(creator, {})
+    new_dir = library.write_show(root, show["name"], plot=show["plot"], poster_url=show["poster"],
+                                 fanart_url=show["fanart"], studio="Floatplane", uid_type="floatplane", uid=show["id"])
+    total = 0
+    for title in olds:
+        moved = library.merge_show(root, title, new_dir)
+        for old_path, new_path in moved.items():
+            db.q("UPDATE items SET path=?, grp=? WHERE source='fp' AND path=?", (new_path, target, old_path))
+        db.q("UPDATE items SET grp=? WHERE source='fp' AND grp=?", (target, title))
+        total += len(moved)
+    for season in new_dir.glob("Season *"):
+        touched.add(season)
+    touched.add(None)  # make sure Jellyfin rescans
+    note(f"Floatplane: moved {total} video(s) from {', '.join(olds)} into {target}")
 
 
 def _jf_headers():
@@ -226,7 +276,7 @@ def sweep_watched(touched: set) -> int:
         except Exception as e:
             note(f"Couldn't check watched videos in Jellyfin: {e}")
             continue
-        for r in db.q("SELECT item_id, path FROM items WHERE source='yt' AND grp=? AND path!=''", (str(sub["id"]),)):
+        for r in db.q("SELECT item_id, path FROM items WHERE source='yt' AND grp=? AND path LIKE '%.strm'", (str(sub["id"]),)):
             if r["item_id"] in played:
                 season = library.remove_episode(r["path"])
                 if season and season.exists():
