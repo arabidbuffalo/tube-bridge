@@ -1,7 +1,11 @@
-"""Keeps the Twitch library up to date: a "Live now" episode while a channel is live, past
-broadcasts (when switched on for the channel), and grey artwork when there's nothing to watch."""
+"""Keeps the Twitch library up to date.
+
+One show, "Twitch Live", has an episode for every channel that is live right now (grey artwork
+when nobody is). Channels with VODs switched on also get a show of their own for past broadcasts.
+"""
 import hashlib
 import logging
+import shutil
 import subprocess
 import threading
 import time
@@ -15,6 +19,8 @@ log = logging.getLogger("twitch")
 _lock = threading.RLock()       # the live checker and the sync both change the library
 _offline: dict = {}             # login -> checks in a row that said "offline"
 _vods_due: dict = {}            # channel id -> when to look for the finished broadcast
+LIVE_SHOW = "Twitch Live"
+STATIC = Path(__file__).parent / "static"
 _problem = {"live": ""}
 _wake = threading.Event()
 
@@ -41,6 +47,10 @@ def show_dir(ch) -> Path:
     return _root() / library.safe(ch["name"])
 
 
+def live_dir() -> Path:
+    return _root() / LIVE_SHOW
+
+
 def _tidy(season):
     """Renumber a season, or delete it when no episodes are left."""
     if season and season.is_dir():
@@ -52,15 +62,18 @@ def _tidy(season):
             season.rmdir()
 
 
-def _artwork(ch, grey: bool) -> bool:
-    """Colour artwork normally; grey when the channel is offline and has no VODs."""
-    d, changed = show_dir(ch), False
+def _artwork(d: Path, key: str, poster, fanart, grey: bool = False) -> bool:
+    """Show artwork, in colour or grey. Sources are links or local files."""
+    changed = False
     keep = config.CONFIG_DIR / "twitch"
     keep.mkdir(parents=True, exist_ok=True)
     want = "grey" if grey else "colour"
-    for kind, url in (("poster", ch["avatar"]), ("fanart", ch["banner"])):
-        original, out, mark = keep / f"{ch['login']}-{kind}", d / f"{kind}.jpg", keep / f"{ch['login']}-{kind}.shown"
-        library.fetch_image(url, original)
+    for kind, source in (("poster", poster), ("fanart", fanart)):
+        original, out, mark = keep / f"{key}-{kind}", d / f"{kind}.jpg", keep / f"{key}-{kind}.shown"
+        if isinstance(source, Path):
+            original = source
+        else:
+            library.fetch_image(source, original)
         if not original.exists() or (out.exists() and mark.exists() and mark.read_text() == want):
             continue
         data = original.read_bytes()
@@ -76,6 +89,22 @@ def _artwork(ch, grey: bool) -> bool:
         mark.write_text(want)
         changed = True
     return changed
+
+
+def _live_show() -> Path:
+    return library.write_show(_root(), LIVE_SHOW, plot="Every Twitch channel you follow here that is live right now.",
+                              studio="Twitch", uid_type="twitch", uid="tube-bridge-live")
+
+
+def _update_live_show() -> bool:
+    """The Twitch Live show exists while you have channels, and is grey when nobody is live."""
+    chans = channels()
+    if not chans:
+        existed = live_dir().is_dir()
+        shutil.rmtree(live_dir(), ignore_errors=True)
+        return existed
+    return _artwork(_live_show(), "_live", STATIC / "twitch-live-poster.jpg", STATIC / "twitch-live-fanart.jpg",
+                    grey=not any(c["live_id"] for c in chans))
 
 
 def _show(ch) -> Path:
@@ -104,16 +133,19 @@ def _apply_live(ch, stream) -> bool:
             changed = True
     else:
         _offline.pop(ch["login"], None)
-        same = ch["live_id"] == stream["id"] and ch["live_path"] and Path(ch["live_path"]).exists()
+        old = Path(ch["live_path"]) if ch["live_path"] else None
+        same = ch["live_id"] == stream["id"] and old and old.exists() and old.is_relative_to(live_dir())
         if not same or ch["live_title"] != stream["title"]:
-            if ch["live_path"]:
-                library.remove_episode(ch["live_path"])
+            if old:
+                season = library.remove_episode(str(old))
+                if not old.is_relative_to(live_dir()):  # older versions kept it in the channel's show
+                    _tidy(season)
             started = tw.parse_date(stream["started"]) if stream.get("started") else datetime.now().astimezone()
             plot = f"{ch['name']} is live" + (f", streaming {stream['game']}" if stream["game"] else "") + \
                    f".\n\n{stream['title']}\n\nStarted {started:%B %-d at %-I:%M %p}."
             path = library.write_episode(
-                _show(ch), uid_type="twitch", uid=f"live-{stream['id']}", title=f"🔴 Live now: {stream['title']}",
-                file_title="Live now", plot=plot, published=started, runtime_s=None,
+                _live_show(), uid_type="twitch", uid=f"live-{stream['id']}", title=f"🔴 {ch['name']}: {stream['title']}",
+                file_title=f"{ch['name']} live", plot=plot, published=started, runtime_s=None,
                 stream_url=library.stream_link(config.STRM_BASE, "twlive", ch["login"]),
                 thumb_url=tw.live_thumb(ch["login"]), studio="Twitch")
             _tidy(path.parent)
@@ -129,8 +161,12 @@ def _finish(ch_id: int, changed: bool) -> bool:
     ch = _row(ch_id)
     if ch is None:
         return changed
-    _show(ch)
-    return _artwork(ch, grey=not ch["live_id"] and not ch["vods"]) or changed
+    if ch["vods"]:
+        return _artwork(_show(ch), ch["login"], ch["avatar"], ch["banner"]) or changed
+    if show_dir(ch).is_dir():  # only past broadcasts live there
+        shutil.rmtree(show_dir(ch), ignore_errors=True)
+        return True
+    return changed
 
 
 def _row(ch_id):
@@ -143,6 +179,7 @@ def check_live(only: int | None = None):
     if not chans:
         return
     states = tw.live_status([c["login"] for c in chans])
+    live_changed = False
     for c in chans:
         if c["login"] not in states:
             continue
@@ -150,9 +187,14 @@ def check_live(only: int | None = None):
             ch = _row(c["id"])  # may have been removed meanwhile
             if ch is None:
                 continue
-            changed = _finish(ch["id"], _apply_live(ch, states[ch["login"]]))
+            live_changed = _apply_live(ch, states[ch["login"]]) or live_changed
+            changed = _finish(ch["id"], False)
         if changed:
             sync.jellyfin_file_changed(show_dir(ch) / "tvshow.nfo")
+    with _lock:
+        live_changed = _update_live_show() or live_changed
+    if live_changed:
+        sync.jellyfin_file_changed(live_dir() / "tvshow.nfo")
 
 
 def live_loop():
@@ -282,16 +324,19 @@ def refresh_channel(ch_id: int):
         sync.note(f"Twitch {ch['name']}: live check failed: {e}")
         with _lock:
             _finish(ch_id, False)
+            _update_live_show()
     sync_channel(ch)
     sync.refresh_jellyfin()
 
 
 def remove_channel(ch):
-    import shutil
     with _lock:
+        if ch["live_path"]:
+            _tidy(library.remove_episode(ch["live_path"]))
         db.q("DELETE FROM twitch WHERE id=?", (ch["id"],))
         db.q("DELETE FROM items WHERE source='tw' AND grp=?", (str(ch["id"]),))
         shutil.rmtree(show_dir(ch), ignore_errors=True)
         for f in (config.CONFIG_DIR / "twitch").glob(f"{ch['login']}-*"):
             if f.name in {f"{ch['login']}-{k}{s}" for k in ("poster", "fanart") for s in ("", ".shown")}:
                 f.unlink()
+        _update_live_show()

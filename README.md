@@ -13,7 +13,7 @@ Each video becomes a tiny `.strm` file plus metadata (title, description, air da
 - ⚡ **Streams on demand.** Nothing is downloaded. Links are resolved when you press play and cached for an hour.
 - ✂️ **SponsorBlock built in.** Sponsor segments are cut out of YouTube streams before they reach your player, so they work in Infuse with no skip button. Lookups are privacy-preserving.
 - 🎨 **Patreon support.** Every creator you're a member of, one show per creator. Patreon-hosted, YouTube and Vimeo video posts all play, and embedded YouTube videos get SponsorBlock.
-- 🔴 **Twitch, live and VODs.** Add channels by link. A "Live now" episode appears while a channel is live, and past broadcasts can be switched on or off per channel.
+- 🔴 **Twitch, live and VODs.** Add channels by link. A "Twitch Live" show lists every channel that's live right now, and past broadcasts can be switched on or off per channel.
 - 🛩️ **Floatplane support.** Every creator you subscribe to is added automatically, using your login cookie.
 - 🔄 **Hands-off.** It checks for new videos on a schedule, can tell Jellyfin to rescan right away, and updates yt-dlp every night.
 - 🧛 **Simple web UI** in the Dracula theme for adding and removing YouTube channels, with a resolution limit per channel.
@@ -137,9 +137,9 @@ Episodes are numbered 1, 2, 3… in upload order within each year.
 
 Add channels in the web UI's Twitch section, by link or name.
 
-- **Live:** tube-bridge checks who's live every minute (adjustable in the web UI). While a channel is live, its show has a "🔴 Live now" episode. It's removed when the stream ends.
-- **VODs:** each channel has a switch for past broadcasts. A finished stream is looked up about five minutes after it ends. Broadcasts that Twitch deletes are removed from the library, and subscriber-only ones are left out unless your login can play them.
-- **Greyed-out artwork:** a channel that is offline with VODs off has nothing to watch, so its artwork turns grey in the web UI and in Jellyfin.
+- **Live:** tube-bridge checks who's live every minute (adjustable in the web UI). The **Twitch Live** show has one episode per channel that's live. An episode is removed when its stream ends, and the show's artwork turns grey when nobody is live.
+- **VODs:** each channel has a switch for past broadcasts. When it's on, the channel also gets a show of its own. A finished stream is looked up about five minutes after it ends. Broadcasts that Twitch deletes are removed from the library, and subscriber-only ones are left out unless your login can play them.
+- **Greyed-out artwork:** a channel that is offline with VODs off has nothing to watch, so it turns grey in the web UI. In Jellyfin it has no show of its own.
 - **Ads:** Twitch puts ads into the stream itself. tube-bridge doesn't remove them. It plays them in line on a continuous timeline. Logging in to an account that is subscribed or has Turbo is the way to avoid them.
 - **Live in Infuse:** Infuse doesn't support live HLS playlists, so it (and Jellyfin's ffmpeg) gets a 12-hour playlist whose chunks become available as they air. The length shown is not real, and skipping ahead of live isn't possible. H.264 only, which Twitch usually offers up to 1080p.
 - **Problems:** open `/debug/tw/<channel>` or `/debug/tw/<video number>` on your home network.
@@ -177,7 +177,7 @@ app/
   floatplane.py    Floatplane API client
   patreon.py       Patreon API client
   twitch.py        Twitch API client and stream resolution
-  twitch_sync.py   live checks, "Live now" episodes, VODs
+  twitch_sync.py   live checks, the Twitch Live show, VODs
   live.py          live streams for players without live support
   sponsorblock.py  segment lookup and playlist cutting
   library.py       Jellyfin folder layout and NFO writer
