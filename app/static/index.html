@@ -37,7 +37,7 @@
   ul { list-style:none; margin:12px 0 0; padding:0; }
   li { display:flex; align-items:center; flex-wrap:wrap; gap:10px 12px; padding:10px 0; border-top:1px solid var(--line); }
   li .actions { display:flex; gap:8px; margin-left:auto; }
-  @media (max-width: 560px) { li .actions { width:100%; padding-left:50px; } li .actions select { flex:1; } }
+  @media (max-width: 560px) { li .actions { width:100%; padding-left:50px; } li .actions select { flex:1; min-width:0; } #twChannels .actions { padding-left:0; } }
   li img { width:38px; height:38px; border-radius:50%; object-fit:cover; background:var(--line); flex:none; }
   li .meta { flex:1 1 180px; min-width:0; }
   li .name { font-weight:600; }
@@ -47,6 +47,16 @@
   .status { display:flex; flex-direction:column; gap:6px; font-size:14px; }
   code { background:var(--bg-darker); color:var(--orange); padding:1px 6px; border-radius:4px; font-size:13px; }
   pre { background:var(--bg-darker); color:var(--green); border:1px solid var(--line); border-radius:8px; padding:10px; max-height:260px; overflow:auto; font:12px/1.5 ui-monospace, Menlo, monospace; margin:12px 0 0; white-space:pre-wrap; }
+  li.idle img { filter:grayscale(1) brightness(.75); opacity:.6; }
+  li.idle .name { color:var(--comment); }
+  .live { background:var(--red); color:var(--bg-darker); border-radius:4px; padding:1px 6px; font-size:11px; font-weight:700; margin-left:6px; vertical-align:middle; }
+  .switch { display:flex; align-items:center; gap:6px; font-size:13px; cursor:pointer; }
+  .switch input { flex:none; appearance:none; width:36px; height:20px; padding:0; border-radius:999px; position:relative; cursor:pointer; transition:background .15s; }
+  .switch input::after { content:""; position:absolute; top:2px; left:2px; width:14px; height:14px; border-radius:50%; background:var(--comment); transition:transform .15s; }
+  .switch input:checked { background:var(--purple); border-color:var(--purple); }
+  .switch input:checked::after { transform:translateX(16px); background:var(--bg-darker); }
+  .switch input:focus-visible { outline:2px solid var(--pink); outline-offset:2px; }
+  .setting { display:flex; align-items:center; gap:8px; margin-top:12px; font-size:13px; color:var(--comment); }
   .pill { display:inline-block; background:var(--bg-darker); border:1px solid var(--line); color:var(--cyan); border-radius:999px; padding:2px 10px; font-size:12px; margin:0 6px 6px 0; }
 </style>
 </head>
@@ -68,6 +78,23 @@
     </form>
     <div class="err" id="addErr"></div>
     <ul id="subs"></ul>
+  </section>
+
+  <section>
+    <h2>Twitch</h2>
+    <form id="twForm">
+      <input id="twUrl" aria-label="Twitch channel" placeholder="twitch.tv/channel or channel name" autocomplete="off" autocapitalize="off">
+      <button id="twBtn">Add</button>
+    </form>
+    <div class="err" id="twErr"></div>
+    <label class="setting">Check who's live every
+      <select id="twEvery">
+        <option value="30">30 seconds</option><option value="60">1 minute</option><option value="120">2 minutes</option>
+        <option value="300">5 minutes</option><option value="600">10 minutes</option><option value="900">15 minutes</option>
+      </select>
+    </label>
+    <ul id="twChannels"></ul>
+    <div class="status small" id="twStatus" style="margin-top:12px; white-space:normal"></div>
   </section>
 
   <section>
@@ -104,6 +131,10 @@ async function api(path, opts = {}) {
   return data;
 }
 
+const heights = (id, current, def) => `<select data-res="${id}" title="Highest resolution for this channel">` +
+  [["", `Default (${def}p)`], ["2160", "4K"], ["1440", "1440p"], ["1080", "1080p"], ["720", "720p"], ["480", "480p"]]
+    .map(([v, l]) => `<option value="${v}" ${String(current ?? "") === v ? "selected" : ""}>${l}</option>`).join("") + "</select>";
+
 async function load() {
   if (document.activeElement && document.activeElement.tagName === "SELECT") return;
   const s = await api("/api/state");
@@ -126,6 +157,29 @@ async function load() {
       </div>
     </li>`).join("") || `<li class="small">No channels yet. Add one above.</li>`;
 
+  const t = s.twitch;
+  $("twChannels").innerHTML = t.channels.map(x => `
+    <li class="${x.live || x.vods ? "" : "idle"}">
+      <img src="${esc(x.avatar || "/static/logo.svg")}" alt="">
+      <div class="meta">
+        <div class="name">${esc(x.name)}${x.live ? `<span class="live">LIVE</span>` : ""}</div>
+        <div class="small">${x.live ? esc(x.live_title) : "Offline"}${x.vods ? ` · ${x.count} VOD${x.count === 1 ? "" : "s"}` : x.live ? "" : " · shows up when live"}</div>
+        ${x.last_error ? `<div class="small" style="color:var(--red)">${esc(x.last_error)}</div>` : ""}
+      </div>
+      <div class="actions">
+        <label class="switch"><input type="checkbox" data-vods="${x.id}" ${x.vods ? "checked" : ""}>VODs</label>
+        ${heights(x.id, x.max_height, s.settings.max_height)}
+        <button class="ghost" data-id="${x.id}" data-name="${esc(x.name)}">Remove</button>
+      </div>
+    </li>`).join("") || `<li class="small">No channels yet. Add one above.</li>`;
+  const every = $("twEvery");
+  if (![...every.options].some(o => +o.value === t.live_seconds)) every.add(new Option(`${t.live_seconds} seconds`, t.live_seconds));
+  every.value = t.live_seconds;
+  $("twStatus").innerHTML = !t.configured
+    ? `<div>${dot("comment")}Not logged in (optional). Set <code>TWITCH_AUTH_TOKEN</code> in <code>.env</code> to use your subscriptions.</div>`
+    : t.error ? `<div>${dot("red")}${esc(t.error)}</div>`
+      : `<div>${dot("green")}${t.user ? "Logged in as " + esc(t.user) : "Login set, checking on next sync"}</div>`;
+
   const f = s.floatplane;
   $("fpStatus").innerHTML = !f.configured
     ? `<div>${dot("comment")}Not configured: set <code>FLOATPLANE_SAILS_SID</code> in <code>.env</code></div>`
@@ -145,7 +199,7 @@ async function load() {
   const st = s.settings;
   $("settings").innerHTML =
     `<span class="pill">Max ${st.max_height}p</span><span class="pill">${st.backfill} videos / channel</span>` +
-    `<span class="pill">Every ${st.interval} min</span>` +
+    `<span class="pill">New videos every ${st.interval} min</span>` +
     `<span class="pill">YouTube cookies: ${s.youtube_cookies || "off"}</span>` +
     `<span class="pill">Jellyfin refresh: ${s.jellyfin ? "on" : "off"}</span>` +
     `<span class="pill">SponsorBlock: ${st.sponsorblock.length ? esc(st.sponsorblock.join(", ")) : "off"}</span>` +
@@ -176,6 +230,32 @@ $("subs").onchange = async e => {
   if (!sel) return;
   await api(`/api/subs/${sel.dataset.sub}`, { method: "PATCH", body: JSON.stringify({ max_height: sel.value ? +sel.value : null }) });
   load();
+};
+
+$("twForm").onsubmit = async e => {
+  e.preventDefault(); $("twErr").textContent = ""; $("twBtn").disabled = true; $("twBtn").textContent = "Adding…";
+  try { await api("/api/twitch", { method: "POST", body: JSON.stringify({ url: $("twUrl").value }) }); $("twUrl").value = ""; }
+  catch (err) { $("twErr").textContent = err.message; }
+  $("twBtn").disabled = false; $("twBtn").textContent = "Add"; load();
+};
+
+$("twEvery").onchange = async e => {
+  await api("/api/twitch", { method: "PATCH", body: JSON.stringify({ live_seconds: +e.target.value }) });
+  e.target.blur(); load();
+};
+
+$("twChannels").onclick = async e => {
+  const b = e.target.closest("button[data-id]");
+  if (!b || !confirm(`Remove ${b.dataset.name}? It will disappear from Jellyfin.`)) return;
+  await api(`/api/twitch/${b.dataset.id}`, { method: "DELETE" }); load();
+};
+
+$("twChannels").onchange = async e => {
+  const el = e.target, id = el.dataset.vods || el.dataset.res;
+  if (!id) return;
+  const body = el.dataset.vods ? { vods: el.checked } : { max_height: el.value ? +el.value : null };
+  await api(`/api/twitch/${id}`, { method: "PATCH", body: JSON.stringify(body) });
+  el.blur(); load();
 };
 
 $("syncBtn").onclick = async () => { await api("/api/sync", { method: "POST" }); load(); };

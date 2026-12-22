@@ -13,6 +13,7 @@ Each video becomes a tiny `.strm` file plus metadata (title, description, air da
 - ⚡ **Streams on demand.** Nothing is downloaded. Links are resolved when you press play and cached for an hour.
 - ✂️ **SponsorBlock built in.** Sponsor segments are cut out of YouTube streams before they reach your player, so they work in Infuse with no skip button. Lookups are privacy-preserving.
 - 🎨 **Patreon support.** Every creator you're a member of, one show per creator. Patreon-hosted, YouTube and Vimeo video posts all play, and embedded YouTube videos get SponsorBlock.
+- 🔴 **Twitch, live and VODs.** Add channels by link. A "Live now" episode appears while a channel is live, and past broadcasts can be switched on or off per channel.
 - 🛩️ **Floatplane support.** Every creator you subscribe to is added automatically, using your login cookie.
 - 🔄 **Hands-off.** It checks for new videos on a schedule, can tell Jellyfin to rescan right away, and updates yt-dlp every night.
 - 🧛 **Simple web UI** in the Dracula theme for adding and removing YouTube channels, with a resolution limit per channel.
@@ -60,6 +61,10 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 | `PATREON_SESSION_ID` | Patreon login cookie (`session_id`). Every creator you're a member of becomes a show in a **Patreon** library. |
 | `PATREON_SKIP_LIVE` | Leave out Patreon live-stream recordings (default `true`). |
 | `PATREON_CREATORS` | Optional extra creators by campaign id, comma-separated, for creators you follow without a membership. |
+| `TWITCH_AUTH_TOKEN` | Optional Twitch login (the `auth-token` cookie), so your subscriptions or Turbo apply. Only sent to Twitch's API. |
+| `TWITCH_LIVE_CHECK_SECONDS` | Default for how often to check who's live (default `60`, minimum `30`). The web UI setting overrides it. |
+| `TWITCH_LIVE_MODE` | `auto` (default), `timeline` or `live`. See *Twitch* below. |
+| `TWITCH_VIDEO_CODECS` | Default `avc1,hvc1,hev1` (H.264 and HEVC). AV1 is left out because most Apple TVs can't decode it in hardware. |
 | `YOUTUBE_COOKIES` / `YOUTUBE_COOKIES_FILE` | Optional. Needed only for members-only or age-restricted videos. |
 | `MAX_HEIGHT` | Highest quality to stream (default `1080`). |
 | `YT_MAX_HEIGHT` | Optional lower limit for YouTube only, e.g. `1440` while Floatplane stays at `MAX_HEIGHT` (default `0`, no extra limit). Each channel can override it in the web UI, up to `MAX_HEIGHT`. |
@@ -89,10 +94,11 @@ Wrap cookie values in single quotes. Restart the container after you edit `.env`
 tube-bridge writes standard `.nfo` metadata files. Jellyfin's built-in NFO reader handles titles, descriptions, air dates and artwork.
 
 1. Mount tube-bridge's `./library` folder into your Jellyfin container, e.g. `- /path/to/tube-bridge/library:/media/tube-bridge:ro`.
-2. Add two libraries with content type **Shows**:
+2. Add a library for each service you use, with content type **Shows**:
    - **YouTube** → `/media/tube-bridge/youtube`
    - **Floatplane** → `/media/tube-bridge/floatplane`
    - **Patreon** → `/media/tube-bridge/patreon`, if you use Patreon
+   - **Twitch** → `/media/tube-bridge/twitch`, if you use Twitch
 3. In each library's settings:
    - Under *Metadata downloaders* and *Image fetchers*, **uncheck everything** (TheMovieDb, TheTVDB, OMDb, …).
    - Under *Metadata readers*, keep **Nfo** checked.
@@ -127,6 +133,17 @@ Episodes are numbered 1, 2, 3… in upload order within each year.
 - **SponsorBlock:** when you press play, tube-bridge looks up the video's SponsorBlock segments and removes those parts from the stream. Infuse never sees them, so no skip button or plugin is needed. Cuts are accurate to a few seconds, because streams come in short chunks. The lookup is private: only a 4-character hash prefix is sent, never the video ID. SponsorBlock applies to YouTube only. It doesn't cover Floatplane, and it doesn't apply in the rare cases where YouTube offers no HLS stream.
 - Resolved links are cached for an hour. When a link expires, tube-bridge resolves it again.
 
+## Twitch
+
+Add channels in the web UI's Twitch section, by link or name.
+
+- **Live:** tube-bridge checks who's live every minute (adjustable in the web UI). While a channel is live, its show has a "🔴 Live now" episode. It's removed when the stream ends.
+- **VODs:** each channel has a switch for past broadcasts. A finished stream is looked up about five minutes after it ends. Broadcasts that Twitch deletes are removed from the library, and subscriber-only ones are left out unless your login can play them.
+- **Greyed-out artwork:** a channel that is offline with VODs off has nothing to watch, so its artwork turns grey in the web UI and in Jellyfin.
+- **Ads:** Twitch puts ads into the stream itself. tube-bridge doesn't remove them. It plays them in line on a continuous timeline. Logging in to an account that is subscribed or has Turbo is the way to avoid them.
+- **Live in Infuse:** Infuse doesn't support live HLS playlists, so it (and Jellyfin's ffmpeg) gets a 12-hour playlist whose chunks become available as they air. The length shown is not real, and skipping ahead of live isn't possible. H.264 only, which Twitch usually offers up to 1080p.
+- **Problems:** open `/debug/tw/<channel>` or `/debug/tw/<video number>` on your home network.
+
 ## Remote access
 
 `PUBLIC_URL` is a home-network address, so on its own, streams only work at home. To watch away from home, give tube-bridge a public https address, for example a second hostname on the Cloudflare tunnel you use for Jellyfin, pointing at `http://<server>:8484`. Then set it in `.env`:
@@ -158,6 +175,10 @@ app/
   sync.py          scheduled sync: writes .strm, .nfo and artwork
   youtube.py       channel listing and stream resolution (yt-dlp)
   floatplane.py    Floatplane API client
+  patreon.py       Patreon API client
+  twitch.py        Twitch API client and stream resolution
+  twitch_sync.py   live checks, "Live now" episodes, VODs
+  live.py          live streams for players without live support
   sponsorblock.py  segment lookup and playlist cutting
   library.py       Jellyfin folder layout and NFO writer
   updater.py       nightly yt-dlp update

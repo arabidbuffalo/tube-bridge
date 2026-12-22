@@ -17,9 +17,10 @@ from fastapi.staticfiles import StaticFiles
 from fastapi.responses import FileResponse, RedirectResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
-from . import config, dash, db, debug, library, proxy, repack, sponsorblock, sync, updater
+from . import config, dash, db, debug, library, live, proxy, repack, sponsorblock, sync, twitch_sync, updater
 from . import floatplane as fp
 from . import patreon as pt
+from . import twitch as tw
 from . import youtube as yt
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
@@ -31,7 +32,7 @@ class _QuietRelay(logging.Filter):
     """Hide successful access-log lines for relayed chunks and the UI's status polling (errors still show)."""
     def filter(self, record):
         msg = record.getMessage()
-        noisy = any(x in msg for x in ('/seg', '/hls', '/dash', '/vp9', '/vid', '/aud', '"GET /api/state', '"GET /health'))
+        noisy = any(x in msg for x in ('/seg', '/hls', '/dash', '/vp9', '/vid', '/aud', '/live/', '"GET /api/state', '"GET /health'))
         ok = any(x in msg for x in ('" 200', '" 206', '" 304'))
         return not (noisy and ok)
 
@@ -56,6 +57,7 @@ async def lifespan(app):
             sync.refresh_jellyfin()
     threading.Thread(target=fix_library, daemon=True).start()
     threading.Thread(target=sync.scheduler_loop, daemon=True).start()
+    threading.Thread(target=twitch_sync.live_loop, daemon=True).start()
     threading.Thread(target=updater.loop, daemon=True).start()
     yield
 
@@ -85,7 +87,7 @@ _trace_log()
 
 @app.middleware("http")
 async def _trace(request: Request, call_next):
-    if not config.LOG_RELAY or not request.url.path.startswith(("/play", "/seg", "/hls", "/dash", "/vp9", "/vid", "/aud")):
+    if not config.LOG_RELAY or not request.url.path.startswith(("/play", "/seg", "/hls", "/dash", "/vp9", "/vid", "/aud", "/live/")):
         return await call_next(request)
     started = time.time()
     try:
@@ -101,7 +103,7 @@ async def _trace(request: Request, call_next):
     return response
 
 
-PLAYBACK = ("/play/", "/seg/", "/hls/", "/dash/", "/vid/", "/vp9/", "/aud/")
+PLAYBACK = ("/play/", "/seg/", "/hls/", "/dash/", "/vid/", "/vp9/", "/aud/", "/live/")
 _home_ip = {"ip": None, "at": 0.0}
 
 
@@ -183,6 +185,13 @@ def state():
                     "error": db.get_setting("pt_error"), "shows": [dict(r) for r in db.q(
                         "SELECT grp AS name, COUNT(*) AS count FROM items WHERE source='pt' AND path LIKE '%.strm' "
                         "GROUP BY grp ORDER BY grp COLLATE NOCASE")]},
+        "twitch": {"channels": [dict(r) for r in db.q(
+                       "SELECT t.id, t.login, t.name, t.avatar, t.vods, t.max_height, t.last_error, t.last_sync, "
+                       "t.live_id IS NOT NULL AS live, t.live_title, t.live_game, "
+                       "(SELECT COUNT(*) FROM items i WHERE i.source='tw' AND i.grp=CAST(t.id AS TEXT) "
+                       "AND i.path LIKE '%.strm') AS count FROM twitch t ORDER BY live DESC, t.name COLLATE NOCASE")],
+                   "configured": bool(config.TWITCH_AUTH_TOKEN), "user": db.get_setting("tw_user"),
+                   "error": db.get_setting("tw_error"), "live_seconds": twitch_sync.live_interval()},
         "youtube_cookies": config.youtube_cookie_mode(),
         "youtube_default_height": config.youtube_max_height(),
         "settings": {"max_height": config.MAX_HEIGHT, "backfill": config.BACKFILL,
@@ -201,6 +210,8 @@ class SubIn(BaseModel):
 
 @app.post("/api/subs")
 def add_sub(body: SubIn):
+    if re.search(r"(?i)\btwitch\.tv/", body.url):
+        raise HTTPException(400, "That's a Twitch link: add it in the Twitch section")
     url = yt.normalize(body.url)
     try:
         info = yt.channel_info(url)
@@ -215,6 +226,66 @@ def add_sub(body: SubIn):
     return {"ok": True, "name": info["name"]}
 
 
+HEIGHTS = (None, 360, 480, 720, 1080, 1440, 2160)
+
+
+@app.post("/api/twitch")
+def add_twitch(body: SubIn):
+    try:
+        info = tw.channel_info(tw.normalize(body.url))
+    except Exception as e:
+        raise HTTPException(400, str(e))
+    try:
+        db.q("INSERT INTO twitch(login,name,description,avatar,banner) VALUES(?,?,?,?,?)",
+             (info["login"], info["name"], info["description"], info["avatar"], info["banner"]))
+    except sqlite3.IntegrityError:
+        raise HTTPException(409, "You already have that channel")
+    ch = db.q("SELECT id FROM twitch WHERE login=?", (info["login"],))[0]
+    threading.Thread(target=twitch_sync.refresh_channel, args=(ch["id"],), daemon=True).start()
+    return {"ok": True, "name": info["name"]}
+
+
+class TwitchSettings(BaseModel):
+    live_seconds: int
+
+
+@app.patch("/api/twitch")
+def twitch_settings(body: TwitchSettings):
+    if not 30 <= body.live_seconds <= 3600:
+        raise HTTPException(400, "choose between 30 seconds and 1 hour")
+    twitch_sync.set_live_interval(body.live_seconds)
+    return {"ok": True}
+
+
+class TwitchUpdate(BaseModel):
+    max_height: int | None = None
+    vods: bool | None = None
+
+
+@app.patch("/api/twitch/{ch_id}")
+def update_twitch(ch_id: int, body: TwitchUpdate):
+    if not db.q("SELECT id FROM twitch WHERE id=?", (ch_id,)):
+        raise HTTPException(404, "Not found")
+    if "max_height" in body.model_fields_set:
+        if body.max_height not in HEIGHTS:
+            raise HTTPException(400, "unsupported resolution")
+        db.q("UPDATE twitch SET max_height=? WHERE id=?", (body.max_height, ch_id))
+    if body.vods is not None:
+        db.q("UPDATE twitch SET vods=? WHERE id=?", (int(body.vods), ch_id))
+        threading.Thread(target=twitch_sync.refresh_channel, args=(ch_id,), daemon=True).start()
+    return {"ok": True}
+
+
+@app.delete("/api/twitch/{ch_id}")
+def delete_twitch(ch_id: int):
+    rows = db.q("SELECT * FROM twitch WHERE id=?", (ch_id,))
+    if not rows:
+        raise HTTPException(404, "Not found")
+    twitch_sync.remove_channel(rows[0])
+    threading.Thread(target=sync.refresh_jellyfin, daemon=True).start()
+    return {"ok": True}
+
+
 class SubUpdate(BaseModel):
     max_height: int | None = None
 
@@ -222,7 +293,7 @@ class SubUpdate(BaseModel):
 @app.patch("/api/subs/{sub_id}")
 def update_sub(sub_id: int, body: SubUpdate):
     h = body.max_height
-    if h is not None and h not in (360, 480, 720, 1080, 1440, 2160):
+    if h not in HEIGHTS:
         raise HTTPException(400, "unsupported resolution")
     if not db.q("SELECT id FROM subs WHERE id=?", (sub_id,)):
         raise HTTPException(404, "Not found")
@@ -310,7 +381,7 @@ def _limit_variants(text: str, max_h: int) -> str:
     return "\n".join(out) + "\n"
 
 
-def _rewrite(text: str, base: str, headers: dict, skip=None, auth=None) -> str:
+def _rewrite(text: str, base: str, headers: dict, skip=None, auth=None, live=False) -> str:
     """Make every URI absolute and, when PROXY_SEGMENTS is on, route it back through us."""
     def fix(uri):
         absolute = urljoin(base, uri)
@@ -319,6 +390,8 @@ def _rewrite(text: str, base: str, headers: dict, skip=None, auth=None) -> str:
     out = []
     for line in text.splitlines():
         s = line.strip()
+        if live and s.startswith(("#EXT-X-TWITCH-", "#EXT-X-DATERANGE")):
+            continue  # Twitch's own player only
         if s and not s.startswith("#"):
             out.append(fix(s))
         elif s.startswith("#") and 'URI="' in s:
@@ -480,6 +553,82 @@ def play_patreon(pid: str, request: Request):
     return _serve(("pt", pid), resolve, request)
 
 
+@app.api_route("/play/tw/{vid}", methods=["GET", "HEAD"])
+def play_twitch_vod(vid: str, request: Request):
+    if not vid.endswith(".m3u8"):
+        return RedirectResponse(library.stream_link(config.base(), "tw", vid), status_code=302)
+    vid = vid.removesuffix(".m3u8")
+    if not re.fullmatch(r"\d{1,15}", vid):
+        raise HTTPException(400, "bad id")
+    rows = db.q("SELECT t.max_height FROM items i JOIN twitch t ON CAST(t.id AS TEXT)=i.grp "
+                "WHERE i.source='tw' AND i.item_id=?", (vid,))
+    max_h = min((rows[0]["max_height"] if rows else None) or config.MAX_HEIGHT, config.MAX_HEIGHT)
+    return _serve(("tw", vid, max_h), lambda: tw.resolve_vod(vid, max_h), request)
+
+
+@app.api_route("/play/twlive/{login}", methods=["GET", "HEAD"])
+def play_twitch_live(login: str, request: Request):
+    if not login.endswith(".m3u8"):
+        return RedirectResponse(library.stream_link(config.base(), "twlive", login), status_code=302)
+    login = login.removesuffix(".m3u8")
+    if not re.fullmatch(r"[a-z0-9_]{2,25}", login):
+        raise HTTPException(400, "bad channel")
+    rows = db.q("SELECT max_height FROM twitch WHERE login=?", (login,))
+    if not rows:  # only channels you added
+        raise HTTPException(404, "Not found")
+    max_h = min(rows[0]["max_height"] or config.MAX_HEIGHT, config.MAX_HEIGHT)
+    player = request.headers.get("user-agent", "")
+    timeline = config.TWITCH_LIVE_MODE == "timeline" or (
+        config.TWITCH_LIVE_MODE != "live" and re.search(r"(?i)infuse|^lavf", player) is not None)
+    # reuse the stream session for an hour (a new one usually starts with an ad), as long as it still works
+    for attempt in (0, 1):
+        try:
+            r = _cached(("twlive", login, max_h, timeline),
+                        lambda: tw.resolve_live(login, max_h, ("avc1",) if timeline else None), refresh=attempt == 1)
+            if timeline:
+                text = live.start(login, r["url"], r["headers"]).playlist()
+            else:
+                h = proxy.clean_headers(r["headers"])
+                up = httpx.get(r["url"], headers=h, timeout=15, follow_redirects=True)
+                up.raise_for_status()
+                if "#EXT-X-ENDLIST" in up.text:
+                    raise RuntimeError("that stream session is over")
+                attrs = [f"BANDWIDTH={int((r['tbr'] or 6000) * 1000)}"]
+                if r["width"] and r["height"]:
+                    attrs.append(f"RESOLUTION={r['width']}x{r['height']}")
+                if r["fps"]:
+                    attrs.append(f"FRAME-RATE={r['fps']:.3f}")
+                if r["codecs"]:
+                    attrs.append(f'CODECS="{r["codecs"]}"')
+                text = f"#EXTM3U\n#EXT-X-STREAM-INF:{','.join(attrs)}\n{proxy.link(r['url'], h, route='hls', live=True)}\n"
+            break
+        except Exception as e:
+            if attempt == 1:
+                log.warning("live %s failed: %s", login, e)
+                raise HTTPException(502, f"Could not play the live stream: {e}")
+    if request.method == "GET":
+        log.info("play %s live: %s, %s (player: %s)", login, r["desc"],
+                 "as a long video" if timeline else "as live HLS", player[:50] or "unknown")
+    return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+
+
+@app.api_route("/live/{rid}/{name}", methods=["GET", "HEAD"])
+def live_chunk(rid: str, name: str, request: Request):
+    rec = live.get(rid)
+    m = re.fullmatch(r"(\d{1,7})\.ts", name)
+    if not rec or not m:
+        raise HTTPException(404, "stream is over – start it again")
+    if request.method == "HEAD":
+        return Response(b"", media_type="video/mp2t")
+    try:
+        return Response(rec.segment(int(m.group(1))), media_type="video/mp2t")
+    except live.Gone as e:
+        raise HTTPException(404, str(e))
+    except Exception as e:
+        log.warning("live chunk %s of %s failed: %s", name, rec.label, e)
+        raise HTTPException(502, "live chunk failed")
+
+
 @app.api_route("/play/fp/{vid}", methods=["GET", "HEAD"])
 def play_floatplane(vid: str, request: Request):
     if not vid.endswith(".m3u8"):
@@ -527,7 +676,40 @@ def relay_playlist(p: str, s: str, request: Request, name: str = ""):
     return _relay_playlist(proxy.decode(p, s), request)
 
 
+_last_live: dict = {}  # live playlist address -> (time, last good text)
+
+
+def _relay_live(d: dict) -> Response:
+    """A live playlist is re-read by the player every couple of seconds. Ride out hiccups,
+    and end the stream cleanly once Twitch takes it away."""
+    text, err = None, None
+    for attempt in (0, 1):
+        try:
+            r = httpx.get(d["u"], headers=proxy.upstream_headers(d), timeout=8, follow_redirects=True)
+            r.raise_for_status()
+            text = _rewrite(r.text, str(r.url), d.get("h") or {}, live=True)
+            break
+        except httpx.HTTPError as e:
+            err = e
+            time.sleep(0.3)
+    now = time.time()
+    if text is None:
+        at, text = _last_live.get(d["u"], (0, None))
+        if text is None or now - at > 60:
+            raise HTTPException(502, f"Live stream unavailable: {err}")
+        code = getattr(getattr(err, "response", None), "status_code", None)
+        if code in (403, 404, 410) and "#EXT-X-ENDLIST" not in text:
+            text += "#EXT-X-ENDLIST\n"
+    else:
+        for k in [k for k, (at, _) in _last_live.items() if now - at > 600]:
+            _last_live.pop(k, None)
+        _last_live[d["u"]] = (now, text)
+    return Response(text, media_type="application/vnd.apple.mpegurl", headers={"Cache-Control": "no-store"})
+
+
 def _relay_playlist(d: dict, request: Request):
+    if d.get("live"):
+        return _relay_live(d)
     try:
         r = httpx.get(d["u"], headers=proxy.upstream_headers(d), timeout=20, follow_redirects=True)
         r.raise_for_status()
@@ -626,6 +808,13 @@ def debug_patreon(pid: str):
     if not re.fullmatch(r"\d{1,15}", pid):
         raise HTTPException(400, "bad id")
     return Response(debug.patreon_report(pid), media_type="text/plain; charset=utf-8")
+
+
+@app.get("/debug/tw/{name}")
+def debug_twitch(name: str):
+    if not re.fullmatch(r"[A-Za-z0-9_]{2,25}", name):
+        raise HTTPException(400, "bad channel or video number")
+    return Response(debug.twitch_report(name.lower()), media_type="text/plain; charset=utf-8")
 
 
 @app.get("/debug/fp/{vid}")

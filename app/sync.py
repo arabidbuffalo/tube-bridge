@@ -42,6 +42,8 @@ def run_sync() -> bool:
         touched: set = set()
         sweep_watched(touched)
         added = sync_youtube(touched) + sync_floatplane(touched) + sync_patreon(touched)
+        from . import twitch_sync  # imports this module
+        added += twitch_sync.sync_all()
         removed_any = None in touched
         touched.discard(None)
         renumbered = sum(library.renumber(d) for d in touched if d.exists())

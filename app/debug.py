@@ -17,6 +17,7 @@ import yt_dlp
 from . import config, dash, proxy
 from . import floatplane as fp
 from . import patreon as pt
+from . import twitch as tw
 from . import youtube as yt
 
 
@@ -194,4 +195,41 @@ def patreon_report(pid: str) -> str:
             _try("playlist fetch", r["url"], proxy.clean_headers(r.get("headers")), out, rng=None)
     except Exception as e:
         out.append(f"no playable format: {e}")
+    return "\n".join(out) + "\n"
+
+
+def twitch_report(name: str) -> str:
+    """`name`: a channel, or the number of a past broadcast."""
+    out = [f"tube-bridge Twitch diagnostics for {name}", f"login cookie set: {bool(config.TWITCH_AUTH_TOKEN)}", ""]
+
+    def step(label, fn):
+        try:
+            v = fn()
+            out.append(f"{label}: {v}")
+            return True
+        except Exception as e:
+            out.append(f"{label}: FAILED – {str(e)[:300]}")
+            return False
+    if config.TWITCH_AUTH_TOKEN:
+        step("logged in as", tw.account)
+    if name.isdigit():
+        url = f"https://www.twitch.tv/videos/{name}"
+    else:
+        url = f"https://www.twitch.tv/{name}"
+        step("channel", lambda: tw.channel_info(name)["name"])
+        state = {}
+        step("live", lambda: state.setdefault("s", tw.live_status([name]).get(name)) or "no")
+        step("past broadcasts", lambda: len(tw.past_broadcasts(name, 25)))
+        if not state.get("s"):
+            return "\n".join(out) + "\n"
+    try:
+        fmts = tw.formats(url)
+        out.append("formats: " + ", ".join(f"{f.get('height')}p {f['vcodec']}" for f in fmts))
+        r = tw.pick(fmts, config.MAX_HEIGHT)
+        out.append(f"chosen: {r['desc']}")
+        _try("playlist fetch", r["url"], proxy.clean_headers(r["headers"]), out, rng=None)
+        text = httpx.get(r["url"], headers=proxy.clean_headers(r["headers"]), timeout=15).text
+        out.append(f"ad in the stream right now: {'twitch-stitched-ad' in text}")
+    except Exception as e:
+        out.append(f"stream: FAILED – {str(e)[:300]}")
     return "\n".join(out) + "\n"

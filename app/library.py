@@ -57,7 +57,7 @@ def write_show(root: Path, show: str, *, plot="", poster_url=None, fanart_url=No
 
 
 def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: datetime,
-                  runtime_s, stream_url, thumb_url, studio) -> Path:
+                  runtime_s, stream_url, thumb_url, studio, file_title=None) -> Path:
     """Writes the .strm, its NFO (title + description shown in Jellyfin/Infuse) and thumbnail.
     Episode numbers are placeholders until renumber() orders the season by date."""
     sdir = show_dir / f"Season {published.year}"
@@ -68,7 +68,7 @@ def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: date
             f"  <title>{published.year}</title>\n  <seasonnumber>{published.year}</seasonnumber>\n</season>\n",
             encoding="utf-8")
     # date + time prefix keeps files in upload order, which renumber() relies on
-    base = f"{published:%Y-%m-%d_%H%M} - {safe(title, 100)} [{uid}]"
+    base = f"{published:%Y-%m-%d_%H%M} - {safe(file_title or title, 100)} [{uid}]"
     # number it by date among the season's episodes right away (Jellyfin may read it immediately)
     names = sorted({p.stem for p in sdir.glob("*.nfo") if p.name != "season.nfo"} | {base})
     episode = names.index(base) + 1
@@ -107,7 +107,7 @@ def renumber_all(root: Path) -> int:
     return sum(renumber(d) for d in root.glob("*/*/*/") if d.name.startswith("Season "))
 
 
-_PLAY = re.compile(r"^(?P<base>https?://\S+?)/play/(?P<src>yt|fp|pt)/(?P<id>[\w-]+?)(?:\.m3u8)?\s*$")
+_PLAY = re.compile(r"^(?P<base>https?://\S+?)/play/(?P<src>yt|fp|pt|twlive|tw)/(?P<id>[\w-]+?)(?:\.m3u8)?\s*$")
 
 
 def stream_link(public_url: str, src: str, vid: str) -> str:

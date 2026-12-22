@@ -73,6 +73,18 @@ PATREON_SESSION_ID = _env("PATREON_SESSION_ID").removeprefix("session_id=").rstr
 # Extra creators to include besides your memberships (campaign ids, comma-separated)
 PATREON_CREATORS_EXTRA = [c.strip() for c in _env("PATREON_CREATORS").split(",") if c.strip()]
 
+# --- Twitch: channels are added in the web UI. The login is optional: the `auth-token` cookie
+# from a logged-in browser, so subscriptions / Turbo on that account apply (fewer or no ads,
+# subscriber-only past broadcasts).
+TWITCH_AUTH_TOKEN = _env("TWITCH_AUTH_TOKEN").removeprefix("auth-token=").rstrip(";").replace('"', "").strip()
+# Default for how often to check who's live; can be changed in the web UI
+TWITCH_LIVE_CHECK_SECONDS = int(_env("TWITCH_LIVE_CHECK_SECONDS", "60") or 60)
+# In order of preference at equal resolution. AV1 is left out: most Apple TVs can't decode it in hardware.
+TWITCH_VIDEO_CODECS = tuple(c.strip() for c in _env("TWITCH_VIDEO_CODECS", "avc1,hvc1,hev1").split(",") if c.strip())
+# How live streams are served: "live" (standard live HLS), "timeline" (looks like a long
+# finished video, for players without live support), "auto" (timeline for Infuse and for Jellyfin's ffmpeg, else live)
+TWITCH_LIVE_MODE = _env("TWITCH_LIVE_MODE", "auto").lower()
+
 # --- YouTube (optional): either a cookie header string or a Netscape cookies.txt path
 YOUTUBE_COOKIES = _env("YOUTUBE_COOKIES")
 YOUTUBE_COOKIES_FILE = _env("YOUTUBE_COOKIES_FILE")

@@ -19,12 +19,28 @@ CREATE TABLE IF NOT EXISTS subs(
     last_sync TEXT,
     last_error TEXT
 );
+CREATE TABLE IF NOT EXISTS twitch(
+    id INTEGER PRIMARY KEY,
+    login TEXT UNIQUE NOT NULL,
+    name TEXT NOT NULL,
+    description TEXT,
+    avatar TEXT,
+    banner TEXT,
+    vods INTEGER NOT NULL DEFAULT 1,
+    max_height INTEGER,
+    live_id TEXT,               -- stream id while live, else NULL
+    live_title TEXT,
+    live_game TEXT,
+    live_path TEXT,             -- its "Live now" episode
+    last_sync TEXT,
+    last_error TEXT
+);
 CREATE TABLE IF NOT EXISTS settings(key TEXT PRIMARY KEY, value TEXT);
 -- path = '' marks an item we permanently skipped (private, members-only, ...)
 CREATE TABLE IF NOT EXISTS items(
-    source TEXT NOT NULL,       -- 'yt' or 'fp'
+    source TEXT NOT NULL,       -- 'yt', 'fp', 'pt' or 'tw'
     item_id TEXT NOT NULL,      -- YouTube video id / Floatplane video attachment id
-    grp TEXT,                   -- yt: sub id, fp: show name
+    grp TEXT,                   -- yt/tw: channel row id, fp/pt: show name
     path TEXT,
     published TEXT,
     PRIMARY KEY(source, item_id)

@@ -127,10 +127,13 @@ def lookup(lid: str) -> dict:
         hit = _links.get(lid)
     if not hit or hit[0] < time.time():
         raise HTTPException(404, "link expired – restart playback")
+    if hit[0] - time.time() < _LINK_TTL / 2:  # still in use (long live streams)
+        with _links_lock:
+            _links[lid] = (time.time() + _LINK_TTL, hit[1])
     return hit[1]
 
 
-def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None, exact=False, src=None) -> str:
+def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None, exact=False, src=None, live=False) -> str:
     """Public URL that relays `url`: route 'hls' (sub-playlist), 'seg' (media bytes) or 'dash'
     (fragmented MP4 turned into an HLS playlist). `skip` carries SponsorBlock ranges along."""
     data = {"u": url, "h": headers}
@@ -145,6 +148,8 @@ def link(url: str, headers: dict, skip=None, route=None, auth=None, ext=None, ex
         data["x"] = ext
     if src:
         data["src"] = src
+    if live:
+        data["live"] = True
     lid = _register(data)
     # ffmpeg >= 7.1 checks that segment URLs end in an extension matching their format
     name = "seg." + (ext or _ext(url, "ts")) if route == "seg" else "index.m3u8"
@@ -195,6 +200,11 @@ async def relay(d: dict, request: Request):
                     "Content-Type": upstream.headers.get("content-type", "video/mp4"),
                     "Content-Range": f"bytes {a}-{b}/{total}", "Content-Length": str(b - a + 1),
                     "Accept-Ranges": "bytes"})
+        # Twitch lists copyright-muted VOD chunks under their original name, which is blocked
+        if upstream.status_code >= 400 and "-unmuted." in d["u"]:
+            await upstream.aclose()
+            upstream = await c.send(c.build_request(request.method, d["u"].replace("-unmuted.", "-muted."),
+                                                    headers=headers), stream=True)
     except httpx.HTTPError as e:
         log.warning("segment fetch failed (%s): %s", urlparse(d["u"]).hostname, e)
         raise HTTPException(502, "upstream segment failed")
