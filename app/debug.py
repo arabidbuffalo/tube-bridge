@@ -234,3 +234,34 @@ def twitch_report(name: str) -> str:
     except Exception as e:
         out.append(f"stream: FAILED – {str(e)[:300]}")
     return "\n".join(out) + "\n"
+
+
+def patreon_login_report() -> str:
+    """Safe to share: says how the cookie looks and what Patreon answered, never its value."""
+    v = config.PATREON_SESSION_ID
+    out = ["tube-bridge Patreon login check", ""]
+    if not v:
+        return "\n".join(out + ["PATREON_SESSION_ID is empty. Check .env, then Update."]) + "\n"
+    out.append(f"cookie: {len(v)} characters; {pt.cookie_hint() or 'its format looks fine'}")
+    c = pt.Client(v)
+
+    def step(label, fn):
+        try:
+            out.append(f"{label}: {fn()}")
+            return True
+        except Exception as e:
+            out.append(f"{label}: FAILED – {str(e)[:300]}")
+            return False
+
+    def includes(path, **params):
+        d = c._get(path, **params)
+        return f"ok, {sum(1 for i in d.get('included') or [] if i.get('type') == 'campaign')} creator(s)"
+    if step("login", lambda: "ok" if c.me() else "?"):
+        for inc in ("active_memberships.campaign", "memberships.campaign", "pledges.campaign"):
+            step(f"creators via {inc.split('.')[0]}", lambda: includes("/current_user", include=inc))
+        step("creators via home feed", lambda: includes("/stream", include="campaign", **{"filter[is_following]": "true"}))
+        camps = []
+        step("creators found", lambda: camps.extend(c.campaigns()) or len(camps))
+        for x in camps[:5]:
+            step(f"  creator {x['id']}: videos you can watch (up to 5)", lambda: len(c.video_posts(x["id"], 5)))
+    return "\n".join(out) + "\n"

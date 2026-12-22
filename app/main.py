@@ -803,6 +803,11 @@ def debug_youtube(vid: str):
     return Response(debug.youtube_report(vid), media_type="text/plain; charset=utf-8")
 
 
+@app.get("/debug/pt")
+def debug_patreon_login():
+    return Response(debug.patreon_login_report(), media_type="text/plain; charset=utf-8")
+
+
 @app.get("/debug/pt/{pid}")
 def debug_patreon(pid: str):
     if not re.fullmatch(r"\d{1,15}", pid):

@@ -69,7 +69,14 @@ if FLOATPLANE_SAILS_SID.startswith("s:"):
     FLOATPLANE_SAILS_SID = "s%3A" + FLOATPLANE_SAILS_SID[2:]
 
 # --- Patreon: value of the `session_id` cookie from a logged-in browser
-PATREON_SESSION_ID = _env("PATREON_SESSION_ID").removeprefix("session_id=").rstrip(";").replace('"', "")
+def _cookie_value(raw: str, name: str) -> str:
+    """The cookie's value, whether just the value, name=value or a whole Cookie header was pasted."""
+    raw = raw.replace('"', "").strip()
+    m = re.search(rf"(?:^|[;\s]){re.escape(name)}\s*[=:]\s*([^;\s]+)", raw)
+    return m.group(1) if m else raw.rstrip(";").strip()
+
+
+PATREON_SESSION_ID = _cookie_value(_env("PATREON_SESSION_ID"), "session_id")
 # Extra creators to include besides your memberships (campaign ids, comma-separated)
 PATREON_CREATORS_EXTRA = [c.strip() for c in _env("PATREON_CREATORS").split(",") if c.strip()]
 

@@ -163,6 +163,7 @@ On restart, tube-bridge rewrites the `.strm` files to use that address, so the s
 
 - **YouTube suddenly won't play:** restart the container. yt-dlp updates itself every day at midnight and on every start, because YouTube changes often. After a midnight update that installs a new version, tube-bridge waits for any running sync to finish, then restarts itself so the new version loads. This relies on `restart: unless-stopped` in `docker-compose.yml`.
 - **Floatplane shows an error:** the cookie has expired. Paste a fresh one into `.env` and restart.
+- **Patreon shows an error:** open `/debug/pt` on your home network. It says whether the cookie looks right, whether Patreon accepts the login and how your creators were found. It never shows the cookie.
 - **Descriptions or thumbnails are missing in Jellyfin:** confirm the online metadata fetchers are off and Nfo is on. Then choose *Refresh metadata → Replace all metadata* on the library.
 - **Video won't play away from home:** set `REMOTE_URL` (see *Remote access*).
 - The web UI log shows each sync. For full detail, run `docker logs tube-bridge`.
