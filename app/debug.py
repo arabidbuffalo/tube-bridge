@@ -229,6 +229,7 @@ def twitch_report(name: str) -> str:
         out.append(f"chosen: {r['desc']}")
         _try("playlist fetch", r["url"], proxy.clean_headers(r["headers"]), out, rng=None)
         text = httpx.get(r["url"], headers=proxy.clean_headers(r["headers"]), timeout=15).text
+        out.append(f"chunk type: {'MP4 with header' if '#EXT-X-MAP' in text else 'TS'}")
         out.append(f"ad in the stream right now: {'twitch-stitched-ad' in text}")
     except Exception as e:
         out.append(f"stream: FAILED – {str(e)[:300]}")

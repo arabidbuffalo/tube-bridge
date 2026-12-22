@@ -15,7 +15,7 @@ import secrets
 import subprocess
 import threading
 import time
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlparse
 
 import httpx
 
@@ -33,8 +33,8 @@ class Gone(Exception):
 
 
 def parse(text: str, base: str) -> tuple[int, list, bool]:
-    """(first sequence number, [(url, seconds, starts_new_clock)], ended)"""
-    seq, dur, disc, segs = 0, 2.0, False, []
+    """(first sequence number, [(url, seconds, starts_new_clock, header url or None)], ended)"""
+    seq, dur, disc, init, segs = 0, 2.0, False, None, []
     for line in text.splitlines():
         line = line.strip()
         if line.startswith("#EXT-X-MEDIA-SEQUENCE:"):
@@ -43,8 +43,11 @@ def parse(text: str, base: str) -> tuple[int, list, bool]:
             dur = float(re.match(r"#EXTINF:([\d.]+)", line).group(1))
         elif line == "#EXT-X-DISCONTINUITY":
             disc = True
+        elif line.startswith("#EXT-X-MAP:"):  # MP4 chunks can't be read without this header
+            init = urljoin(base, re.search(r'URI="([^"]+)"', line).group(1))
         elif line and not line.startswith("#"):
-            segs.append((urljoin(base, line), dur, disc))
+            url = urljoin(base, line)
+            segs.append((url, dur, disc, None if urlparse(url).path.endswith(".ts") else init))
             disc = False
     return seq, segs, "#EXT-X-ENDLIST" in text
 
@@ -54,7 +57,7 @@ class Recorder:
         self.id, self.label, self.url = secrets.token_hex(8), label, url
         self.headers = proxy.clean_headers(headers)
         self.http = httpx.Client(headers=self.headers, timeout=15, follow_redirects=True)
-        self.segs: list = []       # (url, start on our timeline, index of the chunk its clock starts at)
+        self.segs: list = []       # (url, start on our timeline, index of the chunk its clock starts at, header url)
         self.clock = 0.0
         self.target = 2.0
         self.next_seq = None
@@ -62,6 +65,7 @@ class Recorder:
         self.used = time.time()
         self.cond = threading.Condition()
         self.first_pts: dict = {}
+        self.inits: dict = {}      # header url -> bytes
         self.pts_lock = threading.Lock()
         self._poll()               # raises if the stream can't be read
         if not self.segs:
@@ -75,13 +79,13 @@ class Recorder:
         r.raise_for_status()
         seq, segs, ended = parse(r.text, str(r.url))
         with self.cond:
-            for i, (url, dur, disc) in enumerate(segs):
+            for i, (url, dur, disc, init) in enumerate(segs):
                 if self.next_seq is not None and seq + i < self.next_seq:
                     continue
                 gap = self.next_seq is not None and seq + i > self.next_seq  # we missed some
                 n = len(self.segs)
-                run = n if disc or gap or not n else self.segs[-1][2]
-                self.segs.append((url, self.clock, run))
+                run = n if disc or gap or not n or init != self.segs[-1][3] else self.segs[-1][2]
+                self.segs.append((url, self.clock, run, init))
                 self.clock += dur
                 self.target = max(self.target, dur) if n < 10 else self.target
                 self.next_seq = seq + i + 1
@@ -121,9 +125,16 @@ class Recorder:
         return "\n".join(lines + ["#EXT-X-ENDLIST"]) + "\n"
 
     def _fetch(self, n: int) -> bytes:
+        """The chunk, with its header in front if it's an MP4 one."""
+        url, _, _, init = self.segs[n]
+        if init and init not in self.inits:
+            self.inits[init] = self._get(init)
+        return (self.inits[init] if init else b"") + self._get(url)
+
+    def _get(self, url: str) -> bytes:
         for attempt in (0, 1, 2):
             try:
-                r = self.http.get(self.segs[n][0])
+                r = self.http.get(url)
                 r.raise_for_status()
                 return r.content
             except httpx.HTTPError:
@@ -137,7 +148,11 @@ class Recorder:
             if run not in self.first_pts:
                 p = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=start_time", "-of", "csv=p=0",
                                     "pipe:0"], input=data or self._fetch(run), capture_output=True, timeout=20)
-                self.first_pts[run] = float(p.stdout.decode().strip().splitlines()[0])
+                try:
+                    self.first_pts[run] = float(p.stdout.decode().split()[0])
+                except (IndexError, ValueError):
+                    raise RuntimeError(f"unreadable chunk {urlparse(self.segs[run][0]).path[-30:]}: "
+                                       f"{p.stderr.decode(errors='replace').strip()[-160:]}")
             return self.first_pts[run]
 
     def segment(self, n: int) -> bytes:
@@ -148,7 +163,7 @@ class Recorder:
             self.cond.wait_for(lambda: len(self.segs) > n or self.ended, timeout=75)
             if len(self.segs) <= n:
                 raise Gone("the stream has ended" if self.ended else "not aired yet")
-            _, start, run = self.segs[n]
+            run = self.segs[n][2]
             run_start = self.segs[run][1]
         data = self._fetch(n)
         shift = 10 + run_start - self._clock_start(run, data if run == n else None)
