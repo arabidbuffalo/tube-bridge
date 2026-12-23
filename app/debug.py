@@ -9,12 +9,13 @@ import logging
 import re
 import tempfile
 import traceback
+from pathlib import Path
 from urllib.parse import urlparse
 
 import httpx
 import yt_dlp
 
-from . import config, dash, proxy
+from . import config, dash, db, proxy
 from . import floatplane as fp
 from . import twitch as tw
 from . import youtube as yt
@@ -201,4 +202,45 @@ def twitch_report(name: str) -> str:
         out.append(f"ad in the stream right now: {'twitch-stitched-ad' in text}")
     except Exception as e:
         out.append(f"stream: FAILED – {str(e)[:300]}")
+    return "\n".join(out) + "\n"
+
+
+def floatplane_list_report() -> str:
+    """The newest posts of every subscribed creator, and what tube-bridge did with each."""
+    out = ["tube-bridge: newest Floatplane posts and what happened to each", ""]
+    if not config.FLOATPLANE_SAILS_SID:
+        return "\n".join(out + ["FLOATPLANE_SAILS_SID is not set"]) + "\n"
+    items = {r["item_id"]: r["path"] or "" for r in db.q("SELECT item_id, path FROM items WHERE source='fp'")}
+
+    def fate(vid):
+        if vid not in items:
+            return "NOT ADDED YET (press Sync now)"
+        p = items[vid]
+        if p == "skip:fplive":
+            return "left out: looks like a live stream recording" if config.FLOATPLANE_SKIP_LIVE \
+                else "was left out as a live stream; comes back at the next sync"
+        if not p:
+            return "left out for good"
+        return f"in library: {Path(p).name[:14]}…" if Path(p).exists() else "FILE IS MISSING from the library folder"
+    try:
+        c = fp.Client(config.FLOATPLANE_SAILS_SID)
+        for cid in c.subscribed_creator_ids():
+            creator = c.creator(cid)
+            chans = {x["id"]: x.get("title") for x in creator.get("channels") or [] if isinstance(x, dict) and x.get("id")}
+            out.append(f"== {creator.get('title')} ({len(chans)} channel(s))")
+            for post in c._get("/content/creator", id=cid, limit=20, fetchAfter=0) or []:
+                ch = post.get("channel")
+                ch = ch.get("title") if isinstance(ch, dict) else chans.get(ch, "?")
+                line = f"{(post.get('releaseDate') or '')[:16]}  {ch}: {(post.get('title') or '')[:70]}"
+                if not (post.get("metadata") or {}).get("hasVideo"):
+                    out.append(f"{line}\n      no video in this post, according to Floatplane")
+                    continue
+                try:
+                    vids = fp.video_ids(post) or fp.video_ids(c.post(post["id"]))
+                    out.append(f"{line}\n      " + ("; ".join(fate(v) for v in vids) or "Floatplane lists no video files for it"))
+                except Exception as e:
+                    out.append(f"{line}\n      couldn't open the post: {str(e)[:150]}")
+            out.append("")
+    except Exception as e:
+        out.append(f"FAILED – {str(e)[:300]}")
     return "\n".join(out) + "\n"

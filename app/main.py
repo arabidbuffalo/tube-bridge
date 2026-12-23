@@ -45,16 +45,17 @@ async def lifespan(app):
     config.reset_generated_cookies()
     if not config.FLOATPLANE_SAILS_SID:
         db.set_setting("fp_user", "")
+    renamed = library.fix_names(config.LIBRARY_DIR)  # before anything else touches the files
+    if renamed:
+        sync.note(f"Gave {renamed} video(s) permanent episode numbers")
+
     def fix_library():
         if library.remove_patreon():
             sync.refresh_jellyfin()
         links = library.update_stream_links(config.LIBRARY_DIR, config.STRM_BASE)
         if links:
             sync.note(f"Updated {links} stream link(s) to {'the remote address' if config.REMOTE_URL else 'the local address'}")
-        changed = library.renumber_all(config.LIBRARY_DIR)
-        if changed:
-            sync.note(f"Fixed episode numbers in {changed} file(s)")
-        if links or changed:
+        if links or renamed:
             sync.refresh_jellyfin()
     threading.Thread(target=fix_library, daemon=True).start()
     threading.Thread(target=sync.scheduler_loop, daemon=True).start()
@@ -781,6 +782,11 @@ def debug_twitch(name: str):
     if not re.fullmatch(r"[A-Za-z0-9_]{2,25}", name):
         raise HTTPException(400, "bad channel or video number")
     return Response(debug.twitch_report(name.lower()), media_type="text/plain; charset=utf-8")
+
+
+@app.get("/debug/fp")
+def debug_floatplane_list():
+    return Response(debug.floatplane_list_report(), media_type="text/plain; charset=utf-8")
 
 
 @app.get("/debug/fp/{vid}")

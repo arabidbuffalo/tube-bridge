@@ -43,11 +43,8 @@ def run_sync() -> bool:
         added = sync_youtube(touched) + sync_floatplane(touched)
         from . import twitch_sync  # imports this module
         added += twitch_sync.sync_all()
-        removed_any = None in touched
-        touched.discard(None)
-        renumbered = sum(library.renumber(d) for d in touched if d.exists())
         note(f"Sync finished: {added} new item(s)")
-        if added or renumbered or removed_any:
+        if added or touched:
             refresh_jellyfin()
     except Exception as e:
         log.exception("sync failed")
@@ -232,8 +229,6 @@ def _merge_channels(root, creator: dict, touched: set):
     total = 0
     for title in olds:
         moved = library.merge_show(root, title, new_dir)
-        for old_path, new_path in moved.items():
-            db.q("UPDATE items SET path=?, grp=? WHERE source='fp' AND path=?", (new_path, target, old_path))
         db.q("UPDATE items SET grp=? WHERE source='fp' AND grp=?", (target, title))
         total += len(moved)
     for season in new_dir.glob("Season *"):

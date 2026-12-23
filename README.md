@@ -67,7 +67,7 @@ Then open `http://<server>:8484` and add YouTube channels. You can enter `@handl
 | `PLAYLIST_LIMIT` | Most videos to take from a playlist, including Watch Later (default `200`). Playlists are mirrored: videos removed on YouTube are removed from the library. |
 | `REMOVE_WATCHED` | Remove Watch Later videos from the library once Jellyfin marks them played (default `true`; needs the Jellyfin URL and API key). Your YouTube Watch Later list is never changed. |
 | `YT_SKIP_SHORTS`, `YT_SKIP_LIVE` | Leave out YouTube Shorts and recordings of live streams (both default `true`). Turning one off brings those videos in at the next sync. |
-| `FLOATPLANE_SKIP_LIVE`, `FLOATPLANE_LIVE_PATTERN` | Leave out Floatplane live-stream recordings (default `true`). Floatplane doesn't label them, so they're recognised by title; the default pattern matches the WAN Show and titles containing "livestream". |
+| `FLOATPLANE_SKIP_LIVE`, `FLOATPLANE_LIVE_PATTERN` | Set the first to `true` to leave out Floatplane live-stream recordings (default `false`). Floatplane doesn't label them, so they're recognised by title; the default pattern matches the WAN Show and titles containing "livestream". |
 | `FLOATPLANE_GROUP_BY` | `creator` (default): one show per creator, so all of LTT's channels appear under one show. `channel`: one show per Floatplane channel. Switching to `creator` moves existing episodes over automatically. |
 | `BACKFILL` | How many of the newest videos to add per channel (default `25`). |
 | `SYNC_INTERVAL_MINUTES` | How often to check for new videos (default `60`). |
@@ -112,7 +112,7 @@ Floatplane/
   LinusTechTips/                ← one show per creator (all its channels)
 ```
 
-Episodes are numbered 1, 2, 3… in upload order within each year.
+Episodes are numbered in upload order within each year. A video keeps its number for good, and numbers aren't reused, because Jellyfin ties watch progress to them. If a Floatplane video seems to be missing, `/debug/fp` lists the newest posts and what happened to each.
 
 ## Infuse
 

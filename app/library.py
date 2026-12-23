@@ -2,17 +2,22 @@
 
 Layout:
   <root>/<Show>/tvshow.nfo, poster.jpg, fanart.jpg
-  <root>/<Show>/Season 2026/2026-12-18 - Title [id].strm (+ .nfo, -thumb.jpg)
+  <root>/<Show>/Season 2026/S2026E12 -- Title [id].strm (+ .nfo, -thumb.jpg)
+
+Episode numbers are permanent: the file name and the NFO agree, and a number is never reused.
+Jellyfin ties watch progress to the number, and merges files whose names carry the same date
+into versions of one episode, so names must not start with the upload date.
 """
 import logging
 import re
+import threading
 from datetime import datetime
 from pathlib import Path
 from xml.sax.saxutils import escape
 
 import httpx
 
-from . import config
+from . import config, db
 
 log = logging.getLogger("library")
 _BAD = re.compile(r'[\\/:*?"<>|\x00-\x1f]')
@@ -59,9 +64,7 @@ def write_show(root: Path, show: str, *, plot="", poster_url=None, fanart_url=No
 def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: datetime,
                   runtime_s, stream_url, thumb_url, studio, file_title=None, number=None) -> Path:
     """Writes the .strm, its NFO (title + description shown in Jellyfin/Infuse) and thumbnail.
-    Episode numbers are placeholders until renumber() orders the season by date, unless a
-    fixed `number` is given. That also goes in the file name (S2026E101) instead of the date:
-    Jellyfin merges files with the same date in their name into versions of one episode."""
+    Gets the season's next number unless `number` is given, so add videos oldest first."""
     sdir = show_dir / f"Season {published.year}"
     if not sdir.exists():
         sdir.mkdir(parents=True)
@@ -69,14 +72,8 @@ def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: date
             "<?xml version=\"1.0\" encoding=\"utf-8\" standalone=\"yes\"?>\n<season>\n"
             f"  <title>{published.year}</title>\n  <seasonnumber>{published.year}</seasonnumber>\n</season>\n",
             encoding="utf-8")
-    # date + time prefix keeps files in upload order, which renumber() relies on
-    base = f"{published:%Y-%m-%d_%H%M} - {safe(file_title or title, 100)} [{uid}]"
-    # number it by date among the season's episodes right away (Jellyfin may read it immediately)
-    names = sorted({p.stem for p in sdir.glob("*.nfo") if p.name != "season.nfo"} | {base})
-    episode = names.index(base) + 1
-    if number:
-        episode = number
-        base = f"{safe(show_dir.name)} S{published.year}E{number} - {safe(file_title or title, 100)} [{uid}]"
+    episode = number or next_number(sdir)
+    base = _name(published.year, episode, f"{safe(file_title or title, 100)} [{uid}]")
     (sdir / f"{base}.strm").write_text(stream_url + "\n", encoding="utf-8")
     runtime = f"  <runtime>{max(1, round(runtime_s / 60))}</runtime>\n" if runtime_s else ""
     (sdir / f"{base}.nfo").write_text(
@@ -92,7 +89,16 @@ def write_episode(show_dir: Path, *, uid_type, uid, title, plot, published: date
 
 
 _EP = re.compile(r"<episode>\d+</episode>")
-_FIXED = re.compile(r"^(?!\d{4}-\d\d-\d\d_).* S\d{4}E(\d+) - ")
+_AIRED = re.compile(r"<aired>([\d-]+)</aired>")
+# "S2026E12 -- Title [id]", or "Show S2026E101 - Title [id]" from an earlier version
+_FIXED = re.compile(r"^(?!\d{4}-\d\d-\d\d_)(?:.*? )??S\d{4}E(\d+) --? ")
+_DATED = re.compile(r"^\d{4}-\d\d-\d\d_\d{4} - ")
+_number_lock = threading.Lock()
+
+
+def _name(year, number: int, rest: str) -> str:
+    # " -- " because "S2026E12 - E3 recap" would read as episodes 12 to 3
+    return f"S{year}E{number} -- {rest}"
 
 
 def fixed_number(path) -> int | None:
@@ -101,22 +107,62 @@ def fixed_number(path) -> int | None:
     return int(m.group(1)) if m else None
 
 
-def renumber(season_dir: Path) -> int:
-    """Numbers a season's episodes 1..N, oldest first (file names start with date+time).
-    Returns how many NFO files changed."""
-    nfos = sorted(p for p in season_dir.glob("*.nfo") if p.name != "season.nfo" and not fixed_number(p))
-    changed = 0
-    for i, p in enumerate(nfos, 1):
-        text = p.read_text(encoding="utf-8")
-        new = _EP.sub(f"<episode>{i}</episode>", text, count=1)
-        if new != text:
-            p.write_text(new, encoding="utf-8")
-            changed += 1
-    return changed
+def _use_number(season_dir: Path, number: int):
+    key = f"number:{season_dir.relative_to(config.LIBRARY_DIR)}"
+    db.set_setting(key, max(number, int(db.get_setting(key) or 0)))
 
 
-def renumber_all(root: Path) -> int:
-    return sum(renumber(d) for d in root.glob("*/*/*/") if d.name.startswith("Season "))
+def next_number(season_dir: Path) -> int:
+    """A number this season has never used, even for a video that's gone since."""
+    with _number_lock:
+        used = [fixed_number(p) or 0 for p in season_dir.glob("*.strm")]
+        n = max([int(db.get_setting(f"number:{season_dir.relative_to(config.LIBRARY_DIR)}") or 0), *used]) + 1
+        _use_number(season_dir, n)
+        return n
+
+
+def _rename(strm: Path, target_dir: Path, number: int) -> Path:
+    """Move an episode's files to `target_dir` under a new number, and update our records."""
+    year = target_dir.name.removeprefix("Season ")
+    rest = _DATED.sub("", strm.stem) if _DATED.match(strm.stem) else _FIXED.sub("", strm.stem)
+    new = target_dir / f"{_name(year, number, rest)}.strm"
+    nfo = strm.with_name(strm.stem + ".nfo")
+    if nfo.exists():
+        nfo.write_text(_EP.sub(f"<episode>{number}</episode>", nfo.read_text(encoding="utf-8"), count=1), encoding="utf-8")
+        nfo.rename(new.with_name(new.stem + ".nfo"))
+    thumb = strm.with_name(strm.stem + "-thumb.jpg")
+    if thumb.exists():
+        thumb.rename(new.with_name(new.stem + "-thumb.jpg"))
+    strm.rename(new)
+    db.q("UPDATE items SET path=? WHERE path=?", (str(new), str(strm)))
+    db.q("UPDATE twitch SET live_path=? WHERE live_path=?", (str(new), str(strm)))
+    return new
+
+
+def fix_names(root: Path) -> int:
+    """Give files named by date (older versions) permanent numbers, keeping the number each
+    one has now so watch progress stays with it. Returns how many were renamed."""
+    renamed = 0
+    for season in root.glob("*/*/Season */"):
+        files = sorted(season.glob("*.strm"))
+        used = {fixed_number(p) for p in files} - {None}
+        dated = [p for p in files if _DATED.match(p.name)]
+        if not dated:
+            continue
+        numbers = {}
+        for p in dated:
+            nfo = p.with_name(p.stem + ".nfo")
+            m = _EP.search(nfo.read_text(encoding="utf-8")) if nfo.exists() else None
+            n = int(re.search(r"\d+", m.group(0)).group(0)) if m else 0
+            if n and n not in used:
+                numbers[p] = n
+                used.add(n)
+        if used:
+            _use_number(season, max(used))
+        for p in dated:
+            _rename(p, season, numbers.get(p) or next_number(season))
+            renamed += 1
+    return renamed
 
 
 _PLAY = re.compile(r"^(?P<base>https?://\S+?)/play/(?P<src>yt|fp|twlive|tw)/(?P<id>[\w-]+?)(?:\.m3u8)?\s*$")
@@ -175,26 +221,25 @@ def set_runtime(strm_path: str, seconds: float) -> bool:
 
 
 def merge_show(root: Path, old_name: str, new_dir: Path) -> dict:
-    """Move every episode file of show `old_name` into `new_dir` (same season folders) and
-    delete the old show. Returns {old .strm path: new .strm path}."""
+    """Move every episode of show `old_name` into `new_dir` (same season folders) under new
+    numbers, oldest first, and delete the old show. Returns {old .strm path: new .strm path}."""
     import shutil
     old_dir = root / safe(old_name)
     moved = {}
     if not old_dir.is_dir() or old_dir.resolve() == new_dir.resolve():
         return moved
+
+    def aired(p):
+        nfo = p.with_name(p.stem + ".nfo")
+        m = _AIRED.search(nfo.read_text(encoding="utf-8")) if nfo.exists() else None
+        return (m.group(1) if m else "", fixed_number(p) or 0, p.name)
     for season in old_dir.glob("Season *"):
         target = new_dir / season.name
-        if not target.exists():
-            target.mkdir(parents=True)
+        target.mkdir(parents=True, exist_ok=True)
         if (season / "season.nfo").exists() and not (target / "season.nfo").exists():
             shutil.move(str(season / "season.nfo"), str(target / "season.nfo"))
-        for f in season.iterdir():
-            if f.name == "season.nfo":
-                continue
-            dest = target / f.name
-            shutil.move(str(f), str(dest))
-            if f.suffix == ".strm":
-                moved[str(f)] = str(dest)
+        for f in sorted(season.glob("*.strm"), key=aired):
+            moved[str(f)] = str(_rename(f, target, next_number(target)))
     shutil.rmtree(old_dir, ignore_errors=True)
     return moved
 
@@ -202,7 +247,6 @@ def merge_show(root: Path, old_name: str, new_dir: Path) -> dict:
 def remove_patreon() -> int:
     """Clean up after the removed Patreon section: its episodes, records and empty folders.
     Files that tube-bridge didn't create are left alone."""
-    from . import db
     rows = db.q("SELECT path FROM items WHERE source='pt'")
     for r in rows:
         if r["path"]:

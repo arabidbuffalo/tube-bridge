@@ -52,14 +52,11 @@ def live_dir() -> Path:
 
 
 def _tidy(season):
-    """Renumber a season, or delete it when no episodes are left."""
-    if season and season.is_dir():
-        if any(season.glob("*.strm")):
-            library.renumber(season)
-        else:
-            for f in season.iterdir():
-                f.unlink()
-            season.rmdir()
+    """Delete a season when no episodes are left."""
+    if season and season.is_dir() and not any(season.glob("*.strm")):
+        for f in season.iterdir():
+            f.unlink()
+        season.rmdir()
 
 
 def _artwork(d: Path, key: str, poster, fanart, grey: bool = False) -> bool:

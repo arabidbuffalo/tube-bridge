@@ -42,7 +42,7 @@ def _flag(name, default="true"):
 # What to leave out
 YT_SKIP_SHORTS = _flag("YT_SKIP_SHORTS")
 YT_SKIP_LIVE = _flag("YT_SKIP_LIVE")              # recordings of live streams / premieres-as-streams
-FLOATPLANE_SKIP_LIVE = _flag("FLOATPLANE_SKIP_LIVE")
+FLOATPLANE_SKIP_LIVE = _flag("FLOATPLANE_SKIP_LIVE", "false")
 # Floatplane doesn't label stream recordings, so they're recognised by title
 FLOATPLANE_LIVE_PATTERN = _env("FLOATPLANE_LIVE_PATTERN",
                                r"(?i)\b(wan show|live ?stream|stream vod|livestream vod)\b")
