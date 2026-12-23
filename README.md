@@ -112,7 +112,7 @@ Floatplane/
   LinusTechTips/                ← one show per creator (all its channels)
 ```
 
-Episodes are numbered in upload order within each year. A video keeps its number for good, and numbers aren't reused, because Jellyfin ties watch progress to them. If a Floatplane video seems to be missing, `/debug/fp` lists the newest posts and what happened to each.
+Episodes are numbered in upload order within each year. A video keeps its number for good, and numbers aren't reused, because Jellyfin ties watch progress to them. Floatplane videos that are taken down are removed at the next sync. If a Floatplane video seems to be missing, `/debug/fp` lists the newest posts and what happened to each.
 
 ## Infuse
 

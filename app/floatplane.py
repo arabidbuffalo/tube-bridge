@@ -100,6 +100,25 @@ class Client:
             raise FloatplaneError(problem or "variant has no origin")
         return out
 
+    def is_gone(self, video_id: str) -> bool:
+        """True only when Floatplane answers normally but this one video can't be played."""
+        try:
+            self.working_stream(video_id, 2160)
+            return False
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code not in (400, 404, 410):
+                return False
+        except FloatplaneError as e:
+            if "firewall" in str(e) or re.search(r"HTTP (5\d\d|429)|failed \(", str(e)):
+                return False  # trouble on the way, not a missing video
+        except Exception:
+            return False
+        try:
+            self.me()  # an expired login must never empty the library
+            return True
+        except Exception:
+            return False
+
     def working_stream(self, video_id: str, max_h: int) -> tuple[int, str]:
         """The best version whose playlist can actually be read. Now and then one quality of a
         video is broken or not ready yet while the others are fine."""

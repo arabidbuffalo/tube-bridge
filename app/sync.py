@@ -168,6 +168,7 @@ def sync_floatplane(touched: set) -> int:
             if config.FLOATPLANE_GROUP_BY != "channel":
                 _merge_channels(root, creator, touched)
             posts = client.video_posts(cid, backfill)
+            listed = set()
             for post in sorted(posts, key=lambda p: p.get("releaseDate") or ""):  # oldest first
                 atts = fp.video_ids(post)
                 if not atts:
@@ -179,6 +180,7 @@ def sync_floatplane(touched: set) -> int:
                     if not atts:
                         log.info("Floatplane post %s has no video ids; keys: %s", post.get("id"), sorted(post))
                         continue
+                listed.update(atts)
                 live = config.FLOATPLANE_SKIP_LIVE and fp.is_live_recording(post)
                 for n, att in enumerate(atts, 1):
                     if att in known:
@@ -209,11 +211,32 @@ def sync_floatplane(touched: set) -> int:
                     known.add(att)
                     added += 1
                     creator_added += 1
+            _remove_taken_down(client, creator, posts, listed, touched, known)
             note(f"Floatplane {creator.get('title', cid)}: {creator_added} new video(s)"
                  + (f", left out {creator_skipped} live stream recording(s)" if creator_skipped else ""))
         except Exception as e:
             note(f"Floatplane creator {cid}: {e}")
     return added
+
+
+def _remove_taken_down(client, creator: dict, posts: list, listed: set, touched: set, known: set):
+    """Drop videos Floatplane has taken down. Only looks at the period the post list covers, and
+    checks each video itself, so older or merely unlisted videos stay."""
+    dates = [p["releaseDate"] for p in posts if p.get("releaseDate")]
+    if not dates:
+        return
+    since = min(fp.parse_date(d) for d in dates)
+    shows = {creator.get("title") or "Floatplane", *fp.channel_titles(creator)}
+    for r in db.q("SELECT item_id, grp, path, published FROM items WHERE source='fp' AND path LIKE '%.strm'"):
+        if r["item_id"] in listed or r["grp"] not in shows or not r["published"] \
+                or datetime.fromisoformat(r["published"]) <= since or not client.is_gone(r["item_id"]):
+            continue
+        title = re.sub(r"^S\d+E\d+ -- | \[[^\]]*\]\.strm$", "", r["path"].rsplit("/", 1)[-1])
+        library.remove_episode(r["path"])
+        db.q("DELETE FROM items WHERE source='fp' AND item_id=?", (r["item_id"],))  # returns if it's re-posted
+        known.discard(r["item_id"])
+        touched.add(None)
+        note(f"Floatplane {creator.get('title')}: removed “{title}”, no longer on Floatplane")
 
 
 def _merge_channels(root, creator: dict, touched: set):
