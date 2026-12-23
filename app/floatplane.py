@@ -1,5 +1,6 @@
 """Minimal Floatplane API v3 client, authenticated with your browser's `sails.sid` cookie."""
 import html
+import logging
 import re
 from datetime import datetime
 
@@ -8,6 +9,7 @@ import httpx
 from . import config
 
 API = "https://www.floatplane.com/api/v3"
+log = logging.getLogger("floatplane")
 
 
 class FloatplaneError(Exception):
@@ -71,6 +73,10 @@ class Client:
         return self._get("/content/post", id=post_id)
 
     def stream_url(self, video_id: str, max_h: int) -> str:
+        return self.stream_urls(video_id, max_h)[0][1]
+
+    def stream_urls(self, video_id: str, max_h: int) -> list[tuple[int, str]]:
+        """[(height, address)], best first; versions above max_h only when there's nothing else."""
         d = self._get("/delivery/info", scenario="onDemand", entityId=video_id)
         cands = []
         for g in d.get("groups") or []:
@@ -82,14 +88,34 @@ class Client:
         if not cands:
             raise FloatplaneError("no playable variants (is this post included in your plan?)")
         ok = [c for c in cands if c[0] <= max_h]
-        h, url, origins = max(ok, key=lambda c: c[0]) if ok else min(cands, key=lambda c: c[0])
-        if not url.startswith("http"):
-            if not origins:
-                raise FloatplaneError("variant has no origin")
-            url = origins[0].rstrip("/") + url
-        if "{" in url:
-            raise FloatplaneError(f"unexpected templated stream URL from Floatplane: {url[:120]}")
-        return url
+        ordered = sorted(ok, key=lambda c: -c[0]) if ok else sorted(cands, key=lambda c: c[0])
+        out, problem = [], ""
+        for h, url, origins in ordered:
+            for full in [url] if url.startswith("http") else [o.rstrip("/") + url for o in origins]:
+                if "{" in full:
+                    problem = f"unexpected templated stream URL from Floatplane: {full[:120]}"
+                else:
+                    out.append((h, full))
+        if not out:
+            raise FloatplaneError(problem or "variant has no origin")
+        return out
+
+    def working_stream(self, video_id: str, max_h: int) -> tuple[int, str]:
+        """The best version whose playlist can actually be read. Now and then one quality of a
+        video is broken or not ready yet while the others are fine."""
+        failed = []
+        for h, url in self.stream_urls(video_id, max_h)[:8]:
+            try:
+                r = httpx.get(url, headers={"User-Agent": config.USER_AGENT}, cookies={"sails.sid": self.sid},
+                              timeout=15, follow_redirects=True)
+                if r.status_code == 200 and r.text.lstrip().startswith("#EXTM3U"):
+                    if failed:
+                        log.warning("Floatplane %s: playing %sp because %s", video_id, h, "; ".join(failed))
+                    return h, url
+                failed.append(f"{h}p gave HTTP {r.status_code}" + ("" if r.status_code != 200 else " without a playlist"))
+            except httpx.HTTPError as e:
+                failed.append(f"{h}p failed ({type(e).__name__})")
+        raise FloatplaneError("no version of this video could be read: " + "; ".join(failed))
 
 
 def video_ids(post: dict) -> list[str]:

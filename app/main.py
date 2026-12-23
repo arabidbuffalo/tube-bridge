@@ -463,6 +463,7 @@ def _serve(key, resolver, request: Request):
             except httpx.HTTPError as e:
                 if attempt == 0:
                     continue  # link probably expired, resolve again
+                log.warning("play %s: playlist failed: %s", key[1], e)
                 raise HTTPException(502, f"Upstream playlist failed: {e}")
             if request.method == "GET":
                 log.info("play %s: %s, playlist sent", key[1], r.get("desc", "HLS"))
@@ -618,8 +619,8 @@ def play_floatplane(vid: str, request: Request):
     max_h = config.MAX_HEIGHT
 
     def resolve():
-        return {"kind": "hls", "url": fp.Client(sid).stream_url(vid, max_h), "cookies": {"sails.sid": sid},
-                "desc": "Floatplane HLS"}
+        h, url = fp.Client(sid).working_stream(vid, max_h)
+        return {"kind": "hls", "url": url, "cookies": {"sails.sid": sid}, "desc": f"Floatplane {h}p HLS"}
 
     return _serve(("fp", vid), resolve, request)
 

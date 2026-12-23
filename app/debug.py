@@ -135,7 +135,12 @@ def floatplane_report(vid: str) -> str:
             for v in g.get("variants") or []:
                 out.append(f"  variant {v.get('name')} {v.get('label')} enabled={v.get('enabled')} hidden={v.get('hidden')} "
                            f"mime={v.get('mimeType')} url_starts={str(v.get('url'))[:40]!r}")
-        url = client.stream_url(vid, config.MAX_HEIGHT)
+        try:
+            h, url = client.working_stream(vid, config.MAX_HEIGHT)
+            out.append(f"\nbest version that can be read: {h}p")
+        except fp.FloatplaneError as e:
+            out.append(f"\n{e}")
+            url = client.stream_url(vid, config.MAX_HEIGHT)
         out.append(f"\nchosen playlist: {_short(url)}")
     except Exception as e:
         return "\n".join(out + [f"delivery lookup failed: {e}", traceback.format_exc(limit=2)])
@@ -237,7 +242,7 @@ def floatplane_list_report() -> str:
                     continue
                 try:
                     vids = fp.video_ids(post) or fp.video_ids(c.post(post["id"]))
-                    out.append(f"{line}\n      " + ("; ".join(fate(v) for v in vids) or "Floatplane lists no video files for it"))
+                    out.append(f"{line}\n      " + ("\n      ".join(f"{fate(v)}\n      if it won't play: /debug/fp/{v}" for v in vids) or "Floatplane lists no video files for it"))
                 except Exception as e:
                     out.append(f"{line}\n      couldn't open the post: {str(e)[:150]}")
             out.append("")
